@@ -5,12 +5,11 @@ import pytest
 
 from baffle.events import Event, Rejection, Set
 from baffle.resolution import (
+    ExecutionLimits,
     Requirement,
     Resolution,
     ResolutionLimitError,
     ResolutionStatus,
-    Resolver,
-    ResolverConfig,
     resolve,
 )
 from baffle.rules import ReactRule, RejectRule, RequireRule
@@ -403,7 +402,7 @@ def test_apply_exception_propagates_without_committing() -> None:
     assert world.snapshot() == {}
 
 
-def test_resolver_rejects_react_rules() -> None:
+def test_resolve_rejects_react_rules() -> None:
     def react(
         world: World,
         event: Move,
@@ -414,25 +413,27 @@ def test_resolver_rejects_react_rules() -> None:
         TypeError,
         match="accepts only RequireRule and RejectRule",
     ):
-        Resolver(
+        resolve(
+            World({}),
+            Move("player", (1, 0)),
             [ReactRule("react", Move, react)],  # type: ignore[list-item]
         )
 
 
-def test_resolver_config_has_default_limits() -> None:
-    config = ResolverConfig()
+def test_execution_limits_have_defaults() -> None:
+    limits = ExecutionLimits()
 
-    assert config.max_depth == 100
-    assert config.max_events == 1_000
+    assert limits.max_depth == 100
+    assert limits.max_events == 1_000
 
 
-def test_resolver_uses_default_config_when_none() -> None:
-    resolver = Resolver(config=None)
+def test_resolve_uses_default_limits_when_none() -> None:
     world = World({"player": {"health": 3}})
 
-    resolution = resolver.resolve(
+    resolution = resolve(
         world,
         Set("player", "health", 2),
+        limits=None,
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
@@ -444,7 +445,7 @@ def test_max_depth_zero_allows_root_event() -> None:
     resolution = resolve(
         world,
         Set("player", "health", 2),
-        config=ResolverConfig(max_depth=0),
+        limits=ExecutionLimits(max_depth=0),
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
@@ -472,7 +473,7 @@ def test_max_depth_zero_rejects_required_child() -> None:
             world,
             Move("player", (1, 0)),
             [RequireRule("require_position", Move, require_position)],
-            config=ResolverConfig(max_depth=0),
+            limits=ExecutionLimits(max_depth=0),
         )
 
     assert world.snapshot() == initial
@@ -492,7 +493,7 @@ def test_max_depth_allows_event_at_configured_depth() -> None:
         world,
         Chain(2),
         [RequireRule("require_chain", Chain, require_chain)],
-        config=ResolverConfig(max_depth=2),
+        limits=ExecutionLimits(max_depth=2),
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
@@ -521,60 +522,31 @@ def test_max_events_counts_required_events() -> None:
     with pytest.raises(
         ResolutionLimitError,
         match="Maximum event count exceeded: 1",
-    ):
+    ) as error:
         resolve(
             world,
             Move("player", (1, 0)),
             [RequireRule("require_position", Move, require_position)],
-            config=ResolverConfig(max_events=1),
+            limits=ExecutionLimits(max_events=1),
         )
 
+    assert not hasattr(error.value, "trace")
     assert world.snapshot() == initial
 
 
-def test_resolver_shares_event_budget_across_calls() -> None:
-    resolver = Resolver(
-        config=ResolverConfig(max_events=2),
-    )
+def test_resolve_uses_fresh_event_budget() -> None:
     world = World({"player": {"health": 3}})
-
-    first = resolver.resolve(
-        world,
-        Set("player", "health", 2),
-    )
-    second = resolver.resolve(
-        world,
-        Set("player", "health", 1),
-    )
-
-    assert first.status is ResolutionStatus.ACCEPTED
-    assert second.status is ResolutionStatus.ACCEPTED
-
-    with pytest.raises(
-        ResolutionLimitError,
-        match="Maximum event count exceeded: 2",
-    ):
-        resolver.resolve(
-            world,
-            Set("player", "health", 0),
-        )
-
-    assert world.get("player", "health") == 1
-
-
-def test_convenience_resolve_uses_fresh_event_budget() -> None:
-    world = World({"player": {"health": 3}})
-    config = ResolverConfig(max_events=1)
+    limits = ExecutionLimits(max_events=1)
 
     first = resolve(
         world,
         Set("player", "health", 2),
-        config=config,
+        limits=limits,
     )
     second = resolve(
         world,
         Set("player", "health", 1),
-        config=config,
+        limits=limits,
     )
 
     assert first.status is ResolutionStatus.ACCEPTED
@@ -582,25 +554,25 @@ def test_convenience_resolve_uses_fresh_event_budget() -> None:
 
 
 @pytest.mark.parametrize("max_depth", [-1, -10])
-def test_resolver_config_rejects_negative_max_depth(
+def test_execution_limits_reject_negative_max_depth(
     max_depth: int,
 ) -> None:
     with pytest.raises(
         ValueError,
         match="max_depth must be non-negative",
     ):
-        ResolverConfig(max_depth=max_depth)
+        ExecutionLimits(max_depth=max_depth)
 
 
 @pytest.mark.parametrize("max_events", [0, -1])
-def test_resolver_config_rejects_non_positive_max_events(
+def test_execution_limits_reject_non_positive_max_events(
     max_events: int,
 ) -> None:
     with pytest.raises(
         ValueError,
         match="max_events must be positive",
     ):
-        ResolverConfig(max_events=max_events)
+        ExecutionLimits(max_events=max_events)
 
 
 def test_accepted_resolution_has_no_rejected_resolution() -> None:

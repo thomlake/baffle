@@ -7,10 +7,10 @@ from typing import Any
 
 from baffle.events import Event, Rejected
 from baffle.resolution import (
+    ExecutionLimits,
     Resolution,
     ResolutionLimitError,
     Resolver,
-    ResolverConfig,
 )
 from baffle.rules import ReactRule, Ruleset
 from baffle.world import World
@@ -51,18 +51,30 @@ class Trace:
         return self.entries[0].resolution
 
 
+class SubmissionLimitError(ResolutionLimitError):
+    """A submission limit error with its previously committed roots."""
+
+    def __init__(
+        self,
+        cause: ResolutionLimitError,
+        trace: Trace,
+    ) -> None:
+        super().__init__(str(cause), event=cause.event)
+        self.trace = trace
+
+
 def submit(
     world: World,
     event: Event,
     ruleset: Ruleset,
     *,
-    config: ResolverConfig | None = None,
+    limits: ExecutionLimits | None = None,
 ) -> Trace:
     """Submit an event and process reactions until quiescence."""
 
     resolver = Resolver(
         ruleset.before_rules,
-        config=config,
+        limits=limits,
     )
     pending: deque[tuple[Event, Reaction | None, int | None]] = deque(
         [(event, None, None)]
@@ -80,8 +92,10 @@ def submit(
         except ResolutionLimitError as error:
             # Roots resolved before the limit stay committed. Report them so
             # the caller can see how the world reached its current state.
-            error.trace = Trace(entries=tuple(entries))
-            raise
+            raise SubmissionLimitError(
+                error,
+                Trace(entries=tuple(entries)),
+            ) from error
 
         entries.append(
             TraceEntry(

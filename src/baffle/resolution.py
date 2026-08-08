@@ -3,45 +3,31 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from baffle.events import Event, Rejection
 from baffle.rules import BeforeRule, RejectRule, RequireRule
 from baffle.world import World
 
-if TYPE_CHECKING:
-    from baffle.submission import Trace
-
 
 class ResolutionLimitError(RuntimeError):
-    """Raised when event resolution exceeds a configured limit.
-
-    A limit can be exceeded partway through a submission, after earlier root
-    transactions have already committed. The attached context describes what
-    happened so callers are not left with an advanced world and no record of
-    how it got there.
-    """
+    """Raised when event resolution exceeds a configured limit."""
 
     def __init__(
         self,
         message: str,
         *,
         event: Event | None = None,
-        trace: "Trace | None" = None,
     ) -> None:
         super().__init__(message)
 
-        # The event whose resolution hit the limit. Set by the resolver.
+        # The event whose resolution hit the limit.
         self.event = event
-
-        # Root transactions that committed before the limit. Submission
-        # processing tracks these and attaches them on the way out.
-        self.trace = trace
 
 
 @dataclass(frozen=True)
-class ResolverConfig:
-    """Limits applied across one resolver's lifetime."""
+class ExecutionLimits:
+    """Limits applied across one resolution or submission."""
 
     max_depth: int = 100
     max_events: int = 1_000
@@ -121,16 +107,16 @@ class Resolver:
         self,
         rules: Iterable[BeforeRule] = (),
         *,
-        config: ResolverConfig | None = None,
+        limits: ExecutionLimits | None = None,
     ) -> None:
         self._rules = tuple(rules)
-        self._config = ResolverConfig() if config is None else config
-        self._remaining_events = self._config.max_events
+        self._limits = ExecutionLimits() if limits is None else limits
+        self._remaining_events = self._limits.max_events
 
         for rule in self._rules:
             if not isinstance(rule, (RequireRule, RejectRule)):
                 raise TypeError(
-                    "Resolver accepts only RequireRule and RejectRule; "
+                    "Resolution accepts only RequireRule and RejectRule; "
                     f"received {type(rule).__name__}"
                 )
 
@@ -221,10 +207,10 @@ class Resolver:
         )
 
     def _check_depth(self, event: Event, depth: int) -> None:
-        if depth > self._config.max_depth:
+        if depth > self._limits.max_depth:
             raise ResolutionLimitError(
                 "Maximum requirement depth exceeded: "
-                f"{self._config.max_depth}",
+                f"{self._limits.max_depth}",
                 event=event,
             )
 
@@ -232,7 +218,7 @@ class Resolver:
         if self._remaining_events <= 0:
             raise ResolutionLimitError(
                 "Maximum event count exceeded: "
-                f"{self._config.max_events}",
+                f"{self._limits.max_events}",
                 event=event,
             )
 
@@ -244,11 +230,11 @@ def resolve(
     event: Event,
     rules: Iterable[BeforeRule] = (),
     *,
-    config: ResolverConfig | None = None,
+    limits: ExecutionLimits | None = None,
 ) -> Resolution:
     """Resolve one event using a fresh resolver and event budget."""
 
     return Resolver(
         rules,
-        config=config,
+        limits=limits,
     ).resolve(world, event)

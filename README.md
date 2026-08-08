@@ -756,14 +756,14 @@ Reaction-generated events are separate root transactions. Earlier roots may rema
 Recursive requirements and reactions can otherwise continue indefinitely.
 
 ```python
-from baffle import ResolverConfig, submit
+from baffle import ExecutionLimits, SubmissionLimitError, submit
 
 
 trace = submit(
     world,
     event,
     ruleset,
-    config=ResolverConfig(
+    limits=ExecutionLimits(
         max_depth=100,
         max_events=1_000,
     ),
@@ -773,7 +773,7 @@ trace = submit(
 * `max_depth` limits requirement nesting. The root event has depth zero.
 * `max_events` limits event-resolution attempts across one submission, including required events and reaction-generated roots.
 
-Exceeding either limit raises `ResolutionLimitError`.
+Exceeding either limit during submission raises `SubmissionLimitError`.
 
 Each call to `submit` receives a fresh event budget.
 
@@ -781,8 +781,8 @@ A limit can be exceeded partway through a submission, after earlier root transac
 
 ```python
 try:
-    submit(world, event, ruleset, config=config)
-except ResolutionLimitError as error:
+    submit(world, event, ruleset, limits=limits)
+except SubmissionLimitError as error:
     error.event  # the event whose resolution hit the limit
     error.trace  # the root transactions that committed before it
 ```
@@ -806,20 +806,9 @@ resolution = resolve(
 )
 ```
 
-A reusable `Resolver` shares its event budget across calls:
-
-```python
-from baffle import Resolver, ResolverConfig
-
-
-resolver = Resolver(
-    before_rules,
-    config=ResolverConfig(max_events=100),
-)
-
-first = resolver.resolve(world, event_a)
-second = resolver.resolve(world, event_b)
-```
+Each call to `resolve` receives a fresh event budget. A resolution that exceeds
+a limit raises `ResolutionLimitError`; unlike `SubmissionLimitError`, it has no
+submission trace.
 
 ## Design principles
 

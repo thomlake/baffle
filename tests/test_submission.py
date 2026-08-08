@@ -3,14 +3,19 @@ from dataclasses import dataclass
 
 import pytest
 
-from baffle.submission import Reaction, Trace, submit
 from baffle.events import Event, Rejected, Rejection, Set
 from baffle.resolution import (
+    ExecutionLimits,
     ResolutionLimitError,
     ResolutionStatus,
-    ResolverConfig,
 )
 from baffle.rules import ReactRule, RejectRule, RequireRule, Ruleset
+from baffle.submission import (
+    Reaction,
+    SubmissionLimitError,
+    Trace,
+    submit,
+)
 from baffle.world import World
 
 
@@ -36,9 +41,9 @@ def _submit(
     world: World,
     event: Event,
     *,
-    config: ResolverConfig | None = None,
+    limits: ExecutionLimits | None = None,
 ) -> Trace:
-    return submit(world, event, ruleset, config=config)
+    return submit(world, event, ruleset, limits=limits)
 
 
 def test_submit_returns_trace_with_external_root_first() -> None:
@@ -445,24 +450,24 @@ def test_submission_event_budget_spans_reaction_roots() -> None:
     move = Move("player", (1, 0))
 
     with pytest.raises(
-        ResolutionLimitError,
+        SubmissionLimitError,
         match="Maximum event count exceeded: 1",
     ):
         _submit(
             ruleset,
             world,
             move,
-            config=ResolverConfig(max_events=1),
+            limits=ExecutionLimits(max_events=1),
         )
 
 
 def test_submit_gets_fresh_budget_for_each_submission() -> None:
     ruleset = Ruleset()
     world = World({})
-    config = ResolverConfig(max_events=1)
+    limits = ExecutionLimits(max_events=1)
 
-    first = _submit(ruleset, world, Marker("first"), config=config)
-    second = _submit(ruleset, world, Marker("second"), config=config)
+    first = _submit(ruleset, world, Marker("first"), limits=limits)
+    second = _submit(ruleset, world, Marker("second"), limits=limits)
 
     assert first.root.status is ResolutionStatus.ACCEPTED
     assert second.root.status is ResolutionStatus.ACCEPTED
@@ -554,15 +559,16 @@ def test_limit_error_carries_committed_roots_and_failing_event() -> None:
     ruleset = Ruleset([ReactRule("cascade", Marker, cascade)])
     world = World({})
 
-    with pytest.raises(ResolutionLimitError) as error:
+    with pytest.raises(SubmissionLimitError) as error:
         _submit(
             ruleset,
             world,
             Marker("a"),
-            config=ResolverConfig(max_events=3),
+            limits=ExecutionLimits(max_events=3),
         )
 
     assert error.value.event == Marker("a!!!")
+    assert isinstance(error.value, ResolutionLimitError)
 
     trace = error.value.trace
     assert trace is not None
@@ -584,12 +590,12 @@ def test_limit_error_trace_reflects_committed_state() -> None:
     ruleset = Ruleset([ReactRule("cascade", Marker, cascade)])
     world = World({"counter": {}})
 
-    with pytest.raises(ResolutionLimitError) as error:
+    with pytest.raises(SubmissionLimitError) as error:
         _submit(
             ruleset,
             world,
             Marker("a"),
-            config=ResolverConfig(max_events=4),
+            limits=ExecutionLimits(max_events=4),
         )
 
     trace = error.value.trace

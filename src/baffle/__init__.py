@@ -2,12 +2,11 @@
 
 from baffle.events import Create, Delete, Event, Rejected, Rejection, Set
 from baffle.resolution import (
+    ExecutionLimits,
     Requirement,
     Resolution,
     ResolutionLimitError,
     ResolutionStatus,
-    Resolver,
-    ResolverConfig,
     resolve,
 )
 from baffle.rules import (
@@ -20,13 +19,20 @@ from baffle.rules import (
     reject,
     require,
 )
-from baffle.submission import Reaction, Trace, TraceEntry, submit
+from baffle.submission import (
+    Reaction,
+    SubmissionLimitError,
+    Trace,
+    TraceEntry,
+    submit,
+)
 from baffle.world import World
 
 __all__ = [
     "Create",
     "Delete",
     "Event",
+    "ExecutionLimits",
     "ReactRule",
     "Reaction",
     "RejectRule",
@@ -37,11 +43,10 @@ __all__ = [
     "Resolution",
     "ResolutionLimitError",
     "ResolutionStatus",
-    "Resolver",
-    "ResolverConfig",
     "Rule",
     "Ruleset",
     "Set",
+    "SubmissionLimitError",
     "Trace",
     "TraceEntry",
     "World",
