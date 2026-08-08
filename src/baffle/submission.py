@@ -17,11 +17,25 @@ from baffle.world import World
 
 
 @dataclass(frozen=True)
+class ResolutionRef:
+    """The location of a resolution within a trace."""
+
+    entry: int
+    path: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.entry < 0 or any(index < 0 for index in self.path):
+            raise ValueError(
+                "Resolution references require non-negative indexes"
+            )
+
+
+@dataclass(frozen=True)
 class Reaction:
-    """The reaction rule and observed event that produced a root event."""
+    """The rule and observed resolution that produced a root event."""
 
     rule: ReactRule[Any]
-    source: Event
+    source: ResolutionRef
 
 
 @dataclass(frozen=True)
@@ -30,12 +44,6 @@ class TraceEntry:
 
     resolution: Resolution
     reaction: Reaction | None = None
-
-    # Index into `Trace.entries` of the transaction whose reaction produced
-    # this root. `None` for the externally submitted event. Reaction alone
-    # cannot identify the parent, because equal events may be emitted by
-    # more than one transaction.
-    parent: int | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +57,37 @@ class Trace:
         """Return the resolution of the externally submitted event."""
 
         return self.entries[0].resolution
+
+    def resolution(self, reference: ResolutionRef) -> Resolution:
+        """Return the resolution at a trace reference."""
+
+        resolution = self.entries[reference.entry].resolution
+
+        for index in reference.path:
+            resolution = resolution.requirements[index].resolution
+
+        return resolution
+
+    def observed_event(self, reference: ResolutionRef) -> Event:
+        """Return the event a reaction observed at a trace reference."""
+
+        root = self.entries[reference.entry].resolution
+        source = self.resolution(reference)
+
+        if root.accepted:
+            return source.event
+
+        if not source.rejected or source.rejection is None:
+            raise ValueError(
+                "A failed transaction reaction must reference its directly "
+                "rejected resolution"
+            )
+
+        return Rejected(
+            root=root.event,
+            event=source.event,
+            rejection=source.rejection,
+        )
 
 
 class SubmissionLimitError(ResolutionLimitError):
@@ -76,13 +115,11 @@ def submit(
         ruleset.before_rules,
         limits=limits,
     )
-    pending: deque[tuple[Event, Reaction | None, int | None]] = deque(
-        [(event, None, None)]
-    )
+    pending: deque[tuple[Event, Reaction | None]] = deque([(event, None)])
     entries: list[TraceEntry] = []
 
     while pending:
-        root, reaction, parent = pending.popleft()
+        root, reaction = pending.popleft()
 
         # The index this root will occupy, so its reactions can point back.
         index = len(entries)
@@ -101,15 +138,15 @@ def submit(
             TraceEntry(
                 resolution=resolution,
                 reaction=reaction,
-                parent=parent,
             )
         )
         pending.extend(
-            (emitted, origin, index)
+            (emitted, origin)
             for emitted, origin in _collect_reactions(
                 world,
                 resolution,
                 ruleset.react_rules,
+                entry=index,
             )
         )
 
@@ -120,20 +157,25 @@ def _collect_reactions(
     world: World,
     resolution: Resolution,
     rules: tuple[ReactRule[Any], ...],
+    *,
+    entry: int,
 ) -> tuple[tuple[Event, Reaction], ...]:
     if resolution.accepted:
-        observed: Iterable[Event] = _accepted_events(resolution)
+        observed: Iterable[tuple[ResolutionRef, Event]] = _accepted_events(
+            resolution,
+            ResolutionRef(entry),
+        )
     else:
-        observed = (_rejected_event(resolution),)
+        observed = (_rejected_event(resolution, entry=entry),)
 
     emitted: list[tuple[Event, Reaction]] = []
 
-    for source in observed:
+    for source_ref, source_event in observed:
         for rule in rules:
-            if not isinstance(source, rule.event_type):
+            if not isinstance(source_event, rule.event_type):
                 continue
 
-            events = tuple(rule.run(world, source))
+            events = tuple(rule.run(world, source_event))
 
             for event in events:
                 emitted.append(
@@ -141,7 +183,7 @@ def _collect_reactions(
                         event,
                         Reaction(
                             rule=rule,
-                            source=source,
+                            source=source_ref,
                         ),
                     )
                 )
@@ -149,27 +191,66 @@ def _collect_reactions(
     return tuple(emitted)
 
 
-def _accepted_events(resolution: Resolution) -> Iterable[Event]:
+def _accepted_events(
+    resolution: Resolution,
+    reference: ResolutionRef,
+) -> Iterable[tuple[ResolutionRef, Event]]:
     """Yield accepted events in execution order."""
 
-    for requirement in resolution.requirements:
-        yield from _accepted_events(requirement.resolution)
+    for index, requirement in enumerate(resolution.requirements):
+        yield from _accepted_events(
+            requirement.resolution,
+            ResolutionRef(
+                reference.entry,
+                reference.path + (index,),
+            ),
+        )
 
-    yield resolution.event
+    yield reference, resolution.event
 
 
-def _rejected_event(resolution: Resolution) -> Rejected:
+def _rejected_event(
+    resolution: Resolution,
+    *,
+    entry: int,
+) -> tuple[ResolutionRef, Rejected]:
     """Describe the direct rejection within a root resolution."""
 
-    rejected = resolution.rejected_resolution
+    reference, rejected = _find_rejected_resolution(
+        resolution,
+        ResolutionRef(entry),
+    )
 
     # A REJECTED resolution always carries its rejection, so this only fires
     # if an unsuccessful resolution was built without one.
-    if rejected is None or rejected.rejection is None:
+    if rejected.rejection is None:
         raise ValueError("Unsuccessful resolution contains no direct rejection")
 
-    return Rejected(
-        root=resolution.event,
-        event=rejected.event,
-        rejection=rejected.rejection,
+    return (
+        reference,
+        Rejected(
+            root=resolution.event,
+            event=rejected.event,
+            rejection=rejected.rejection,
+        ),
     )
+
+
+def _find_rejected_resolution(
+    resolution: Resolution,
+    reference: ResolutionRef,
+) -> tuple[ResolutionRef, Resolution]:
+    if resolution.rejected:
+        return reference, resolution
+
+    for index, requirement in enumerate(resolution.requirements):
+        if not requirement.resolution.accepted:
+            return _find_rejected_resolution(
+                requirement.resolution,
+                ResolutionRef(
+                    reference.entry,
+                    reference.path + (index,),
+                ),
+            )
+
+    raise ValueError("Unsuccessful resolution contains no direct rejection")

@@ -10,6 +10,7 @@ from baffle import (
     Ruleset,
     Set,
     World,
+    format_trace,
     react,
     reject,
     require,
@@ -284,7 +285,7 @@ def format_world(world: World):
     return grid_text
 
 
-def read_input(world: World):
+def read_input():
     while True:
         print("Select: ", end="", flush=True)
         key = readchar.readkey()
@@ -374,7 +375,7 @@ def main():
     print(format_world(world))
     while True:
         print()
-        event = read_input(world)
+        event = read_input()
         print(event)
         print()
         if not event:
@@ -383,7 +384,7 @@ def main():
 
         trace = submit(world, event, ruleset)
         print("Trace:")
-        print(trace)
+        print(format_trace(trace))
         print()
         print("Turn:", turn)
         print(format_world(world))

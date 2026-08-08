@@ -21,11 +21,13 @@ from baffle.rules import (
 )
 from baffle.submission import (
     Reaction,
+    ResolutionRef,
     SubmissionLimitError,
     Trace,
     TraceEntry,
     submit,
 )
+from baffle.tracing import TraceCause, TraceVisit, format_trace, walk_trace
 from baffle.world import World
 
 __all__ = [
@@ -42,17 +44,22 @@ __all__ = [
     "RequireRule",
     "Resolution",
     "ResolutionLimitError",
+    "ResolutionRef",
     "ResolutionStatus",
     "Rule",
     "Ruleset",
     "Set",
     "SubmissionLimitError",
     "Trace",
+    "TraceCause",
     "TraceEntry",
+    "TraceVisit",
     "World",
+    "format_trace",
     "react",
     "reject",
     "require",
     "resolve",
     "submit",
+    "walk_trace",
 ]

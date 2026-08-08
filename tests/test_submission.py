@@ -12,6 +12,7 @@ from baffle.resolution import (
 from baffle.rules import ReactRule, RejectRule, RequireRule, Ruleset
 from baffle.submission import (
     Reaction,
+    ResolutionRef,
     SubmissionLimitError,
     Trace,
     submit,
@@ -91,8 +92,9 @@ def test_reaction_event_records_rule_and_source() -> None:
     )
     assert reaction_entry.reaction == Reaction(
         rule=reaction_rule,
-        source=move,
+        source=ResolutionRef(0),
     )
+    assert trace.observed_event(ResolutionRef(0)) == move
 
 
 def test_accepted_events_react_child_before_parent() -> None:
@@ -274,8 +276,9 @@ def test_rejected_reaction_records_rejected_as_source() -> None:
 
     assert trace.entries[1].reaction == Reaction(
         rule=reaction_rule,
-        source=expected_source,
+        source=ResolutionRef(0),
     )
+    assert trace.observed_event(ResolutionRef(0)) == expected_source
     assert world.get("player", "blocked") is True
 
 
@@ -478,16 +481,16 @@ def test_ruleset_rejects_unknown_rule_at_construction() -> None:
         Ruleset([object()])  # type: ignore[list-item]
 
 
-def test_external_root_has_no_parent() -> None:
+def test_external_root_has_no_reaction() -> None:
     ruleset = Ruleset()
     world = World({})
 
     trace = _submit(ruleset, world, Move("player", (1, 0)))
 
-    assert trace.entries[0].parent is None
+    assert trace.entries[0].reaction is None
 
 
-def test_reaction_roots_record_parent_entry() -> None:
+def test_reaction_roots_reference_source_entry() -> None:
     def emit_siblings(
         world: World,
         event: Move,
@@ -513,10 +516,18 @@ def test_reaction_roots_record_parent_entry() -> None:
     trace = _submit(ruleset, world, Move("player", (1, 0)))
 
     # move -> [a, b], a -> [c]
-    assert [entry.parent for entry in trace.entries] == [None, 0, 0, 1]
+    assert [
+        None if entry.reaction is None else entry.reaction.source
+        for entry in trace.entries
+    ] == [
+        None,
+        ResolutionRef(0),
+        ResolutionRef(0),
+        ResolutionRef(1),
+    ]
 
 
-def test_parent_disambiguates_equal_events_from_different_roots() -> None:
+def test_source_reference_disambiguates_equal_events() -> None:
     def emit_marker(
         world: World,
         event: Move,
@@ -539,14 +550,17 @@ def test_parent_disambiguates_equal_events_from_different_roots() -> None:
 
     trace = _submit(ruleset, world, Step("player", (1, 0)))
 
-    # Both Move roots emit an identical Marker, so only the parent index
-    # distinguishes which transaction produced which.
+    # The source reference identifies the exact producing transaction even
+    # when events compare equal.
     assert [entry.resolution.event for entry in trace.entries] == [
         Step("player", (1, 0)),
         Move("player", (1, 0)),
         Marker("shared"),
     ]
-    assert [entry.parent for entry in trace.entries] == [None, 0, 1]
+    assert [
+        None if entry.reaction is None else entry.reaction.source
+        for entry in trace.entries
+    ] == [None, ResolutionRef(0), ResolutionRef(1)]
 
 
 def test_limit_error_carries_committed_roots_and_failing_event() -> None:

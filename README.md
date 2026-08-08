@@ -622,34 +622,92 @@ resolution.rejection
 resolution.rejected_by
 ```
 
-Reaction-generated roots record both the reaction rule and the event it observed:
+Reaction-generated roots record their rule and an exact reference to the
+resolution they observed:
 
 ```python
 @dataclass(frozen=True)
+class ResolutionRef:
+    entry: int
+    path: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class Reaction:
     rule: ReactRule
-    source: Event
+    source: ResolutionRef
 ```
 
-Each entry also records which transaction produced it:
+The entry index selects a root transaction. The path contains requirement
+indexes from that root, so `(0, 1)` identifies the second requirement of the
+first requirement. `Trace` resolves references back to their data:
+
+```python
+trace.resolution(reference)
+trace.observed_event(reference)
+```
+
+`observed_event` returns the accepted event at a reference or reconstructs the
+synthesized `Rejected` event observed after a failed transaction.
+
+Each root entry records the reaction that produced it, if any:
 
 ```python
 @dataclass(frozen=True)
 class TraceEntry:
     resolution: Resolution
     reaction: Reaction | None = None
-    parent: int | None = None
 ```
 
-`parent` indexes into `Trace.entries`, and is `None` for the externally submitted event. The reaction alone cannot identify the parent, because two transactions may emit equal events. The index makes the chain of root transactions reconstructable:
+The external entry has no reaction. Later entries reference their precise
+causal source, even when equal event values occur more than once.
+
+### Walking and formatting traces
+
+`walk_trace` combines root transactions and their requirement trees into one
+causal preorder:
+
+```python
+from baffle import walk_trace
+
+
+for visit in walk_trace(trace):
+    print(
+        "  " * visit.depth,
+        visit.reference,
+        visit.resolution.status,
+        visit.resolution.event,
+    )
+```
+
+Each `TraceVisit` contains its depth, exact reference, resolution, and cause.
+The cause is `None` for the submitted event, a `Requirement` for a required
+event, or a `Reaction` for a reaction-generated root.
+
+`format_trace` builds the default comprehensive view on this traversal:
+
+```python
+from baffle import format_trace
+
+
+print(format_trace(trace))
+```
 
 ```text
-[0] Move      parent=None   submitted
-[1] Damage    parent=0      a hazard reacted to the move
-[2] Die       parent=1      death reacted to the damage
+[0] ABORTED Move(entity='player', destination=(1, 0))
+  require require_entry -> [0:0] REJECTED EnterTile(...)
+    reject reject_solid_tiles: solid
+    react record_failed_move on Rejected(...) -> [1] ACCEPTED Set(...)
 ```
 
-Entries are root transactions only. Required events are not entries; they live in the `Resolution` tree of the entry that required them.
+Object rendering can be customized without replacing the causal layout:
+
+```python
+text = format_trace(trace, format_object=my_object_formatter)
+```
+
+Entries remain root transactions only. Required events live in their entry's
+`Resolution` tree and are exposed as individual visits by `walk_trace`.
 
 This preserves the two causal relationships in submission processing:
 
