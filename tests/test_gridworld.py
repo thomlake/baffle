@@ -70,24 +70,3 @@ def test_collection_runs_as_a_post_commit_reaction() -> None:
     assert len(trace.entries) > 1
     assert "key-1" not in world
     assert world.get(gridworld.Entity.PLAYER, gridworld.KEY) == 1
-
-
-def test_static_validator_is_safe_before_bounds_validator() -> None:
-    world = gridworld.create_world()
-    world.set(gridworld.Entity.PLAYER, gridworld.POSITION, (0, 0))
-    rules = list(gridworld.create_ruleset().rules)
-    bounds_index = rules.index(gridworld.grid_bounds)
-    static_index = rules.index(gridworld.static_solid_collision)
-    rules[bounds_index], rules[static_index] = (
-        rules[static_index],
-        rules[bounds_index],
-    )
-
-    trace = submit(
-        world,
-        gridworld.Move(gridworld.Entity.PLAYER, (-1, 0)),
-        Ruleset(rules),
-    )
-
-    assert trace.root.aborted
-    assert world.get(gridworld.Entity.PLAYER, gridworld.POSITION) == (0, 0)

@@ -146,10 +146,6 @@ class SwitchSignal(Event):
     sender: str
 
 
-def get_grid_bounds(world: World) -> Vec2:
-    return world.get(Entity.GAME, BOUNDS)
-
-
 # ----- #
 # Rules #
 # ----- #
@@ -210,26 +206,15 @@ def solid_collision(world: World, event: EnterTile):
 
 
 @reject
-def static_solid_collision(world: World, event: EnterTile):
+def grid_geometry(world: World, event: EnterTile):
+    w, h = world.get(Entity.GAME, BOUNDS)
+    x, y = event.position
+    if not (0 <= x < w and 0 <= y < h):
+        return Rejection(f"tile {x},{y} out of bounds for {w}x{h} (WxH) grid")
+
     matrix = world.get(Entity.GAME, STATIC_SOLID_MATRIX, default=())
-    x, y = event.position
-    if (
-        0 <= y < len(matrix)
-        and 0 <= x < len(matrix[y])
-        and matrix[y][x] == "#"
-    ):
+    if matrix[y][x] == "#":
         return Rejection(f"static solid at position {event.position}")
-
-
-@reject
-def grid_bounds(world: World, event: EnterTile):
-    w, h = get_grid_bounds(world)
-    x, y = event.position
-
-    if 0 <= x < w and 0 <= y < h:
-        return
-
-    return Rejection(f"tile {x},{y} out of bounds for {w}x{h} (WxH) grid")
 
 
 @require
@@ -346,7 +331,7 @@ def format_controls():
 
 
 def format_world(world: World):
-    w, h = get_grid_bounds(world)
+    w, h = world.get(Entity.GAME, BOUNDS)
     legend: dict[str, list[str]] = {}
     grid: list[list[str]] = [w*["."] for _ in range(h)]
     if matrix := world.get(Entity.GAME, STATIC_SOLID_MATRIX):
@@ -394,8 +379,7 @@ def create_ruleset() -> Ruleset:
             push,
             unlock,
             solid_collision,
-            grid_bounds,
-            static_solid_collision,
+            grid_geometry,
             set_position,
             collectable,
             switch_unpressed,
@@ -422,7 +406,7 @@ def create_world() -> World:
         {
             Entity.GAME: {
                 STATUS: Status.RUNNING,
-                BOUNDS: (9, 5),
+                BOUNDS: (len(static_solid_matrix[0]), len(static_solid_matrix)),
                 STATIC_SOLID_MATRIX: static_solid_matrix,
             },
             Entity.PLAYER: {
