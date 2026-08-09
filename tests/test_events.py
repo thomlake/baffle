@@ -9,7 +9,9 @@ from baffle.events import (
     Rejected,
     Rejection,
     Set,
+    Unset,
 )
+from baffle.types import Component
 from baffle.world import World
 
 
@@ -17,6 +19,11 @@ from baffle.world import World
 class Move(Event):
     entity: str
     destination: tuple[int, int]
+
+
+HEALTH = Component[int]("health")
+POSITION = Component[tuple[int, int]]("position")
+SOLID = Component[bool]("solid")
 
 
 def test_events_are_values() -> None:
@@ -41,7 +48,7 @@ def test_rejection_retains_reason() -> None:
 
 def test_rejected_retains_root_event_and_rejection() -> None:
     root = Move("player", (2, 1))
-    event = Set("player", "position", (2, 1))
+    event = Set("player", POSITION, (2, 1))
     rejection = Rejection("blocked")
 
     rejected = Rejected(
@@ -56,17 +63,17 @@ def test_rejected_retains_root_event_and_rejection() -> None:
 
 
 def test_rejected_does_not_change_world() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     Rejected(
         root=Move("player", (2, 1)),
-        event=Set("player", "position", (2, 1)),
+        event=Set("player", POSITION, (2, 1)),
         rejection=Rejection("blocked"),
     ).apply(world)
 
     assert world.snapshot() == {
         "player": {
-            "health": 3,
+            HEALTH: 3,
         }
     }
 
@@ -77,21 +84,21 @@ def test_create_applies_to_world() -> None:
     Create(
         entity="player",
         components={
-            "health": 3,
-            "position": (1, 2),
+            HEALTH: 3,
+            POSITION: (1, 2),
         },
     ).apply(world)
 
     assert world.snapshot() == {
         "player": {
-            "health": 3,
-            "position": (1, 2),
+            HEALTH: 3,
+            POSITION: (1, 2),
         }
     }
 
 
 def test_delete_applies_to_world() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     Delete("player").apply(world)
 
@@ -99,8 +106,16 @@ def test_delete_applies_to_world() -> None:
 
 
 def test_set_applies_to_world() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
-    Set("player", "health", 2).apply(world)
+    Set("player", HEALTH, 2).apply(world)
 
-    assert world.get("player", "health") == 2
+    assert world.get("player", HEALTH) == 2
+
+
+def test_unset_applies_to_world() -> None:
+    world = World({"player": {SOLID: True}})
+
+    Unset("player", SOLID).apply(world)
+
+    assert not world.has("player", SOLID)

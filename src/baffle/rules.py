@@ -254,7 +254,7 @@ def _event_type(run: Callable[..., object]) -> type[Event]:
 
 @dataclass(frozen=True, init=False)
 class Ruleset:
-    """An immutable, validated collection of rules compiled by phase."""
+    """An immutable, validated collection of ordered rules."""
 
     rules: tuple[AnyRule, ...]
     before_rules: tuple[BeforeRule, ...]
@@ -286,7 +286,7 @@ class Ruleset:
             else:
                 react_rules.append(rule)
 
-        _validate_phase_references(rules)
+        _validate_ordering_references(rules)
 
         object.__setattr__(self, "rules", rules)
         object.__setattr__(
@@ -317,7 +317,7 @@ def _validate_unique_names(rules: tuple[AnyRule, ...]) -> None:
         seen.add(rule.name)
 
 
-def _validate_phase_references(rules: tuple[AnyRule, ...]) -> None:
+def _validate_ordering_references(rules: tuple[AnyRule, ...]) -> None:
     by_name = {rule.name: rule for rule in rules}
 
     for rule in rules:
@@ -336,7 +336,8 @@ def _validate_phase_references(rules: tuple[AnyRule, ...]) -> None:
             if rule_is_react != target_is_react:
                 raise ValueError(
                     f"Rule {rule.name!r} cannot be ordered relative to "
-                    f"{reference!r} because they run in different phases"
+                    f"{reference!r} because they run in different "
+                    "execution sequences"
                 )
 
 

@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from baffle import (
+    Component,
     Event,
     Rejected,
     Rejection,
@@ -31,6 +32,10 @@ from baffle import (
     require,
     submit,
 )
+
+
+POSITION = Component[tuple[int, int]]("position")
+LAST_MOVE_FAILED = Component[bool]("last_move_failed")
 
 
 @dataclass(frozen=True)
@@ -54,28 +59,34 @@ def require_entry(world: World, event: Move) -> Iterable[Event]:
 
 
 @reject
-def reject_solid_tiles(world: World, event: EnterTile) -> Rejection | None:
+def reject_solid_tiles(
+    world: World,
+    event: EnterTile,
+) -> Rejection | None:
     if event.destination == (1, 0):
         return Rejection("solid")
 
     return None
 
 
-@require(after=("reject_solid_tiles",))
+@require
 def set_position(world: World, event: EnterTile) -> Iterable[Event]:
     yield Set(
         entity=event.entity,
-        component="position",
+        component=POSITION,
         value=event.destination,
     )
 
 
 @react
-def record_failed_move(world: World, event: Rejected) -> Iterable[Event]:
+def record_failed_move(
+    world: World,
+    event: Rejected,
+) -> Iterable[Event]:
     if isinstance(event.root, Move):
         yield Set(
             entity=event.root.entity,
-            component="last_move_failed",
+            component=LAST_MOVE_FAILED,
             value=True,
         )
 
@@ -87,7 +98,7 @@ ruleset = Ruleset(
 world = World(
     {
         "player": {
-            "position": (0, 0),
+            POSITION: (0, 0),
         }
     }
 )
@@ -101,8 +112,8 @@ trace = submit(
 assert trace.root.status is ResolutionStatus.ABORTED
 assert world.snapshot() == {
     "player": {
-        "position": (0, 0),
-        "last_move_failed": True,
+        POSITION: (0, 0),
+        LAST_MOVE_FAILED: True,
     }
 }
 ```
@@ -362,13 +373,14 @@ class Damage(Event):
 An event may directly modify the world by overriding `apply`:
 
 ```python
+TURN = Component[int]("turn")
+
+
 @dataclass(frozen=True)
 class IncrementTurn(Event):
     def apply(self, world: World) -> None:
-        turn = world.get("game", "turn")
-        assert isinstance(turn, int)
-
-        world.set("game", "turn", turn + 1)
+        turn = world.get("game", TURN)
+        world.set("game", TURN, turn + 1)
 ```
 
 Most domain events can remain no-ops. Their behavior can instead be expressed through required events:
@@ -380,12 +392,13 @@ class Move(Event):
     destination: tuple[int, int]
 ```
 
-Baffle includes three primitive state-changing events:
+Baffle includes four primitive state-changing events:
 
 ```python
 Create(entity, components)
 Delete(entity)
 Set(entity, component, value)
+Unset(entity, component)
 ```
 
 ## Rules
@@ -412,7 +425,7 @@ def require_position_update(
 ) -> Iterable[Event]:
     yield Set(
         event.entity,
-        "position",
+        POSITION,
         event.destination,
     )
 ```
@@ -431,9 +444,9 @@ def reject_missing_energy(
     world: World,
     event: Move,
 ) -> Rejection | None:
-    energy = world.get(event.entity, "energy")
+    energy = world.get(event.entity, ENERGY, default=0)
 
-    if not isinstance(energy, int) or energy <= 0:
+    if energy <= 0:
         return Rejection("insufficient_energy")
 
     return None
@@ -472,7 +485,8 @@ Ruleset([RequireRule("invalid", Rejected, ...)])
 
 ## Rule ordering
 
-Require and reject rules share one ordered pre-execution phase.
+Require and reject rules share one ordered pre-execution sequence. Later rules
+observe changes made by requirements from earlier rules.
 
 ```python
 @require
@@ -481,20 +495,30 @@ def push_block(world: World, event: Move): ...
 
 @reject(after=("push_block",))
 def reject_if_still_blocked(world: World, event: Move): ...
+
+
+@require(after=("reject_if_still_blocked",))
+def update_position(world: World, event: Move): ...
 ```
 
-Here, the push requirement resolves first regardless of registration order. The rejection rule then checks the updated transactional world.
+Here, pushing is attempted first, collision is checked against the resulting
+transactional world, and position is updated only if that check accepts.
 
-React rules run in a separate phase and are sorted independently. A rule cannot declare an ordering relationship with a rule in the other phase.
+React rules run after the transaction and are sorted independently. A rule
+cannot declare an ordering relationship between the pre-execution and reaction
+sequences.
 
-Rules without a constraint retain registration order. Names default to callback names and can be overridden when a stable or disambiguated name is needed:
+Rules without a constraint retain registration order. Names default to
+callback names and can be overridden when a stable or disambiguated name is
+needed:
 
 ```python
-@require(name="movement.push", before=("collision",))
+@require(name="movement.push", before=("movement.unlock",))
 def push_block(world: World, event: Move): ...
 ```
 
-`Ruleset` validates names, references, phases, and cycles while compiling its immutable rule groups.
+`Ruleset` validates names, references, execution sequences, and cycles while
+compiling its immutable rule groups.
 
 ## Rejections
 
@@ -719,57 +743,63 @@ react rule   ──> new root transaction
 
 ## World state
 
-A world stores entities and their components:
+A world stores entities and their components. Typed component keys preserve the
+value type through lookup:
 
 ```python
+POSITION = Component[tuple[int, int]]("position")
+HEALTH = Component[int]("health")
+OPEN = Component[bool]("open")
+SOLID = Component[bool]("solid")
+
+
 world = World(
     {
         "player": {
-            "position": (0, 0),
-            "health": 3,
+            POSITION: (0, 0),
+            HEALTH: 3,
         },
         "door": {
-            "open": False,
+            OPEN: False,
         },
     }
 )
 ```
 
-Read and mutation operations are intentionally small:
+The component key determines the result type of `get`:
 
 ```python
-world.get(entity, component)
-world.get(entity, component, default=value)
-world.has(entity, component)
-
-world.create(entity, components)
-world.delete(entity)
-world.set(entity, component, value)
+position = world.get("player", POSITION)            # tuple[int, int]
+health = world.get("player", HEALTH, default=0)     # int
 ```
 
-A world is also a collection of entities, which is enough to scan without copying:
+`query` yields identifiers for entities containing every requested component:
 
 ```python
-entity in world
-len(world)
-
 occupants = [
     entity
-    for entity in world
-    if world.get(entity, "position", default=None) == destination
+    for entity in world.query(POSITION, SOLID)
+    if (
+        world.get(entity, POSITION) == destination
+        and world.get(entity, SOLID)
+    )
 ]
 ```
 
-`components` returns a read-only view of one entity, not a copy:
+Components are nominal keys. Domain code shares `Component[T]` constants as
+part of its event and state vocabulary; raw string keys are not accepted.
+
+Rules should treat `World` as read-only and represent changes with events. The
+mutation operations used by event application are:
 
 ```python
-for component, value in world.components("player").items():
-    ...
+world.create(entity, components)
+world.delete(entity)
+world.set(entity, component, value)
+world.unset(entity, component)
 ```
 
-Baffle deliberately stops here. Indexes and query languages belong in code built on top of the core.
-
-Rules should treat the world as read-only. State changes should be represented by events.
+`Unset` distinguishes component absence from a false value.
 
 Use `snapshot` when crossing the engine boundary:
 
@@ -777,7 +807,11 @@ Use `snapshot` when crossing the engine boundary:
 state = world.snapshot()
 ```
 
-The snapshot is independent of the mutable world and is suitable for persistence, observations, comparisons, and serialization.
+The snapshot has independent entity dictionaries and is suitable for
+observations and comparisons. Component values are expected to be immutable;
+transactions and snapshots deliberately do not deep-copy arbitrary values.
+Serialization can map component keys to their names at the application
+boundary.
 
 ## Atomicity
 
@@ -877,17 +911,16 @@ Baffle favors:
 * atomic state transitions;
 * ordinary Python events and rules;
 * compositional mechanics;
-* serialization-friendly state;
+* explicit serialization boundaries;
 * small core abstractions.
 
 Baffle deliberately avoids:
 
 * a generic event bus;
-* a full entity-component-system framework;
+* a full entity-component-system framework or query language;
 * hidden mutation by rules;
 * hard-coded game concepts;
 * separate operation and action hierarchies;
-* special-case movement phases;
 * asynchronous or concurrent resolution.
 
 ## V1 scope
@@ -896,8 +929,10 @@ The current V1 core includes:
 
 * world state;
 * plain dataclass events;
-* primitive create, delete, and set events;
-* require, reject, and react rules;
+* typed component keys;
+* component-presence queries;
+* primitive create, delete, set, and unset events;
+* ordered require, reject, and react rules;
 * atomic recursive resolution;
 * rejection handling;
 * reaction queues;
@@ -907,10 +942,9 @@ The current V1 core includes:
 
 Planned V1 work includes:
 
-* explicit before/after rule priority;
-* a component value type that does not assume grid coordinates;
-* a movement, solids, and pushing example;
 * serialization and deterministic replay;
 * additional documentation.
 
-Turn scheduling, rendering, observations, rewards, async execution, generic query systems, and copy-on-write optimization are intentionally outside the initial core.
+Turn scheduling, rendering, observations, rewards, async execution, indexed
+query systems, and copy-on-write optimization are intentionally outside the
+initial core.

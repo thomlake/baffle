@@ -13,7 +13,12 @@ from baffle.resolution import (
     resolve,
 )
 from baffle.rules import ReactRule, RejectRule, RequireRule
+from baffle.types import Component
 from baffle.world import World
+
+
+HEALTH = Component[int]("health")
+POSITION = Component[tuple[int, int]]("position")
 
 
 @dataclass(frozen=True)
@@ -39,11 +44,11 @@ class Chain(Event):
 
 
 def test_event_applies_when_accepted() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     resolution = resolve(
         world,
-        Set("player", "health", 2),
+        Set("player", HEALTH, 2),
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
@@ -52,7 +57,7 @@ def test_event_applies_when_accepted() -> None:
     assert not resolution.aborted
     assert resolution.rejection is None
     assert resolution.rejected_by is None
-    assert world.get("player", "health") == 2
+    assert world.get("player", HEALTH) == 2
 
 
 def test_required_events_record_rule_provenance() -> None:
@@ -68,7 +73,7 @@ def test_required_events_record_rule_provenance() -> None:
     ) -> Iterable[Event]:
         yield Set(
             event.entity,
-            "position",
+            POSITION,
             event.destination,
         )
 
@@ -78,14 +83,14 @@ def test_required_events_record_rule_provenance() -> None:
     world = World(
         {
             "player": {
-                "position": (0, 0),
+                POSITION: (0, 0),
             }
         }
     )
 
     step = Step("player", (1, 0))
     move = Move("player", (1, 0))
-    set_position = Set("player", "position", (1, 0))
+    set_position = Set("player", POSITION, (1, 0))
 
     resolution = resolve(
         world,
@@ -94,7 +99,7 @@ def test_required_events_record_rule_provenance() -> None:
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
-    assert world.get("player", "position") == (1, 0)
+    assert world.get("player", POSITION) == (1, 0)
 
     move_requirement = resolution.requirements[0]
 
@@ -120,7 +125,7 @@ def test_later_rules_see_previous_required_events() -> None:
     ) -> Iterable[Event]:
         yield Set(
             event.entity,
-            "position",
+            POSITION,
             event.destination,
         )
 
@@ -128,7 +133,7 @@ def test_later_rules_see_previous_required_events() -> None:
         world: World,
         event: Move,
     ) -> Rejection | None:
-        if world.get(event.entity, "position") != event.destination:
+        if world.get(event.entity, POSITION) != event.destination:
             return Rejection("position_not_updated")
 
         return None
@@ -136,7 +141,7 @@ def test_later_rules_see_previous_required_events() -> None:
     world = World(
         {
             "player": {
-                "position": (0, 0),
+                POSITION: (0, 0),
             }
         }
     )
@@ -151,7 +156,7 @@ def test_later_rules_see_previous_required_events() -> None:
     )
 
     assert resolution.status is ResolutionStatus.ACCEPTED
-    assert world.get("player", "position") == (1, 0)
+    assert world.get("player", POSITION) == (1, 0)
 
 
 def test_rule_order_is_shared_across_require_and_reject() -> None:
@@ -159,7 +164,7 @@ def test_rule_order_is_shared_across_require_and_reject() -> None:
         world: World,
         event: Move,
     ) -> Rejection | None:
-        if world.get(event.entity, "position") != event.destination:
+        if world.get(event.entity, POSITION) != event.destination:
             return Rejection("position_not_updated")
 
         return None
@@ -170,12 +175,16 @@ def test_rule_order_is_shared_across_require_and_reject() -> None:
     ) -> Iterable[Event]:
         yield Set(
             event.entity,
-            "position",
+            POSITION,
             event.destination,
         )
 
-    rejection_rule = RejectRule("reject_wrong_position", Move, reject_wrong_position)
-    initial = {"player": {"position": (0, 0)}}
+    rejection_rule = RejectRule(
+        "reject_wrong_position",
+        Move,
+        reject_wrong_position,
+    )
+    initial = {"player": {POSITION: (0, 0)}}
     world = World(initial)
 
     resolution = resolve(
@@ -204,19 +213,19 @@ def test_one_rule_observes_one_world_version() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        health = world.get(event.entity, "health")
+        health = world.get(event.entity, HEALTH)
         assert isinstance(health, int)
         observations.append(health)
 
-        yield Set(event.entity, "health", 2)
+        yield Set(event.entity, HEALTH, 2)
 
-        health = world.get(event.entity, "health")
+        health = world.get(event.entity, HEALTH)
         assert isinstance(health, int)
         observations.append(health)
 
-        yield Set(event.entity, "health", 1)
+        yield Set(event.entity, HEALTH, 1)
 
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     resolution = resolve(
         world,
@@ -226,7 +235,7 @@ def test_one_rule_observes_one_world_version() -> None:
 
     assert resolution.status is ResolutionStatus.ACCEPTED
     assert observations == [3, 3]
-    assert world.get("player", "health") == 1
+    assert world.get("player", HEALTH) == 1
 
 
 def test_direct_rejection_discards_required_changes() -> None:
@@ -234,7 +243,7 @@ def test_direct_rejection_discards_required_changes() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "health", 2)
+        yield Set(event.entity, HEALTH, 2)
 
     def reject_move(
         world: World,
@@ -245,7 +254,7 @@ def test_direct_rejection_discards_required_changes() -> None:
     require_rule = RequireRule("spend_health", Move, spend_health)
     reject_rule = RejectRule("reject_move", Move, reject_move)
 
-    initial = {"player": {"health": 3}}
+    initial = {"player": {HEALTH: 3}}
     world = World(initial)
     move = Move("player", (1, 0))
 
@@ -263,7 +272,7 @@ def test_direct_rejection_discards_required_changes() -> None:
         Requirement(
             rule=require_rule,
             resolution=Resolution(
-                event=Set("player", "health", 2),
+                event=Set("player", HEALTH, 2),
                 status=ResolutionStatus.ACCEPTED,
             ),
         ),
@@ -396,7 +405,7 @@ def test_apply_exception_propagates_without_committing() -> None:
     with pytest.raises(KeyError):
         resolve(
             world,
-            Set("missing", "health", 3),
+            Set("missing", HEALTH, 3),
         )
 
     assert world.snapshot() == {}
@@ -428,11 +437,11 @@ def test_execution_limits_have_defaults() -> None:
 
 
 def test_resolve_uses_default_limits_when_none() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     resolution = resolve(
         world,
-        Set("player", "health", 2),
+        Set("player", HEALTH, 2),
         limits=None,
     )
 
@@ -440,11 +449,11 @@ def test_resolve_uses_default_limits_when_none() -> None:
 
 
 def test_max_depth_zero_allows_root_event() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     resolution = resolve(
         world,
-        Set("player", "health", 2),
+        Set("player", HEALTH, 2),
         limits=ExecutionLimits(max_depth=0),
     )
 
@@ -458,11 +467,11 @@ def test_max_depth_zero_rejects_required_child() -> None:
     ) -> Iterable[Event]:
         yield Set(
             event.entity,
-            "position",
+            POSITION,
             event.destination,
         )
 
-    initial = {"player": {"position": (0, 0)}}
+    initial = {"player": {POSITION: (0, 0)}}
     world = World(initial)
 
     with pytest.raises(
@@ -512,11 +521,11 @@ def test_max_events_counts_required_events() -> None:
     ) -> Iterable[Event]:
         yield Set(
             event.entity,
-            "position",
+            POSITION,
             event.destination,
         )
 
-    initial = {"player": {"position": (0, 0)}}
+    initial = {"player": {POSITION: (0, 0)}}
     world = World(initial)
 
     with pytest.raises(
@@ -535,17 +544,17 @@ def test_max_events_counts_required_events() -> None:
 
 
 def test_resolve_uses_fresh_event_budget() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
     limits = ExecutionLimits(max_events=1)
 
     first = resolve(
         world,
-        Set("player", "health", 2),
+        Set("player", HEALTH, 2),
         limits=limits,
     )
     second = resolve(
         world,
-        Set("player", "health", 1),
+        Set("player", HEALTH, 1),
         limits=limits,
     )
 
@@ -630,7 +639,7 @@ def test_rejected_resolution_descends_through_nested_aborts() -> None:
         yield Move(event.entity, event.destination)
 
     def require_set(world: World, event: Move) -> Iterable[Event]:
-        yield Set(event.entity, "position", event.destination)
+        yield Set(event.entity, POSITION, event.destination)
 
     def reject_set(world: World, event: Set) -> Rejection:
         return Rejection("frozen")
@@ -648,7 +657,7 @@ def test_rejected_resolution_descends_through_nested_aborts() -> None:
     rejected = resolution.rejected_resolution
 
     assert rejected is not None
-    assert rejected.event == Set("player", "position", (1, 0))
+    assert rejected.event == Set("player", POSITION, (1, 0))
     assert rejected.rejection == Rejection("frozen")
 
     # Every ancestor reports the same direct rejection.

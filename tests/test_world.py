@@ -1,70 +1,112 @@
+from typing import assert_type
+
 import pytest
 
-from baffle.types import ComponentValue
+from baffle.types import Component
 from baffle.world import World
 
 
+HEALTH = Component[int]("health")
+POSITION = Component[tuple[int, int]]("position")
+SOLID = Component[bool]("solid")
+
+
+def test_component_requires_a_name() -> None:
+    with pytest.raises(ValueError, match="must not be empty"):
+        Component[int]("")
+
+
+def test_components_are_nominal_keys() -> None:
+    first = Component[int]("value")
+    second = Component[str]("value")
+
+    assert first != second
+
+
+def test_world_rejects_string_component_keys() -> None:
+    with pytest.raises(TypeError, match="must be Component objects"):
+        World({"player": {"health": 3}})  # type: ignore[dict-item]
+
+
+def test_typed_component_lookup() -> None:
+    world = World({"player": {HEALTH: 3}})
+
+    assert assert_type(world.get("player", HEALTH), int) == 3
+
+
+def test_query_returns_entities_with_every_component() -> None:
+    world = World(
+        {
+            "player": {POSITION: (1, 2), SOLID: True},
+            "ghost": {POSITION: (1, 2)},
+            "wall": {SOLID: True},
+        }
+    )
+
+    assert list(world.query(POSITION, SOLID)) == ["player"]
+
+
 def test_world_copies_input_state() -> None:
-    state: dict[str, dict[str, ComponentValue]] = {
+    state = {
         "player": {
-            "health": 3,
-            "position": (1, 2),
+            HEALTH: 3,
+            POSITION: (1, 2),
         }
     }
 
     world = World(state)
 
-    state["player"]["health"] = 1
+    state["player"][HEALTH] = 1
 
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_snapshot_copies_world_state() -> None:
     world = World(
         {
             "player": {
-                "health": 3,
-                "position": (1, 2),
+                HEALTH: 3,
+                POSITION: (1, 2),
             }
         }
     )
 
     snapshot = world.snapshot()
-    snapshot["player"]["health"] = 1
+    snapshot["player"][HEALTH] = 1
 
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_get_returns_component() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_get_raises_for_missing_component() -> None:
     world = World({"player": {}})
 
     with pytest.raises(KeyError):
-        world.get("player", "health")
+        world.get("player", HEALTH)
 
 
 def test_get_raises_for_missing_entity() -> None:
     world = World({})
 
     with pytest.raises(KeyError):
-        world.get("player", "health")
+        world.get("player", HEALTH)
 
 
 def test_get_returns_default_for_missing_component() -> None:
     world = World({"player": {}})
 
-    assert world.get("player", "health", default=0) == 0
+    assert world.get("player", HEALTH, default=0) == 0
 
 
 def test_get_returns_default_for_missing_entity() -> None:
     world = World({})
 
-    assert world.get("player", "health", default=0) == 0
+    assert world.get("player", HEALTH, default=0) == 0
 
 
 def test_create_adds_entity() -> None:
@@ -73,39 +115,39 @@ def test_create_adds_entity() -> None:
     world.create(
         "player",
         {
-            "health": 3,
-            "position": (1, 2),
+            HEALTH: 3,
+            POSITION: (1, 2),
         },
     )
 
-    assert world.get("player", "health") == 3
-    assert world.get("player", "position") == (1, 2)
+    assert world.get("player", HEALTH) == 3
+    assert world.get("player", POSITION) == (1, 2)
 
 
 def test_create_copies_components() -> None:
-    components: dict[str, ComponentValue] = {"health": 3}
+    components = {HEALTH: 3}
     world = World({})
 
     world.create("player", components)
-    components["health"] = 1
+    components[HEALTH] = 1
 
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_create_rejects_existing_entity() -> None:
     world = World({"player": {}})
 
     with pytest.raises(ValueError, match="Entity already exists: player"):
-        world.create("player", {"health": 3})
+        world.create("player", {HEALTH: 3})
 
 
 def test_delete_removes_entity() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     world.delete("player")
 
     with pytest.raises(KeyError):
-        world.get("player", "health")
+        world.get("player", HEALTH)
 
 
 def test_delete_rejects_missing_entity() -> None:
@@ -116,26 +158,35 @@ def test_delete_rejects_missing_entity() -> None:
 
 
 def test_set_replaces_component() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
-    world.set("player", "health", 2)
+    world.set("player", HEALTH, 2)
 
-    assert world.get("player", "health") == 2
+    assert world.get("player", HEALTH) == 2
 
 
 def test_set_creates_component() -> None:
     world = World({"player": {}})
 
-    world.set("player", "health", 3)
+    world.set("player", HEALTH, 3)
 
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_set_rejects_missing_entity() -> None:
     world = World({})
 
     with pytest.raises(KeyError):
-        world.set("player", "health", 3)
+        world.set("player", HEALTH, 3)
+
+
+def test_unset_removes_component() -> None:
+    world = World({"player": {HEALTH: 3, SOLID: True}})
+
+    world.unset("player", SOLID)
+
+    assert not world.has("player", SOLID)
+    assert world.get("player", HEALTH) == 3
 
 
 def test_contains_reports_entity_presence() -> None:
@@ -153,46 +204,19 @@ def test_iteration_yields_entities() -> None:
 
 
 def test_has_reports_component_presence() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
-    assert world.has("player", "health")
-    assert not world.has("player", "position")
-    assert not world.has("door", "health")
-
-
-def test_components_returns_read_only_view() -> None:
-    world = World({"player": {"health": 3}})
-
-    components = world.components("player")
-
-    assert dict(components) == {"health": 3}
-
-    with pytest.raises(TypeError):
-        components["health"] = 1  # type: ignore[index]
-
-
-def test_components_view_reflects_later_changes() -> None:
-    world = World({"player": {}})
-
-    components = world.components("player")
-    world.set("player", "health", 3)
-
-    assert dict(components) == {"health": 3}
-
-
-def test_components_raises_for_missing_entity() -> None:
-    world = World({})
-
-    with pytest.raises(KeyError):
-        world.components("player")
+    assert world.has("player", HEALTH)
+    assert not world.has("player", POSITION)
+    assert not world.has("door", HEALTH)
 
 
 def test_replace_replaces_world_state() -> None:
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     world_copy = world.copy()
-    world_copy.set("player", "health", 1)
-    assert world.get("player", "health") == 3
+    world_copy.set("player", HEALTH, 1)
+    assert world.get("player", HEALTH) == 3
 
     world.replace(world_copy)
-    assert world.get("player", "health") == 1
+    assert world.get("player", HEALTH) == 1

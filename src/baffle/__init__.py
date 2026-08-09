@@ -1,6 +1,14 @@
 """A rules engine for composable event-driven simulations."""
 
-from baffle.events import Create, Delete, Event, Rejected, Rejection, Set
+from baffle.events import (
+    Create,
+    Delete,
+    Event,
+    Rejected,
+    Rejection,
+    Set,
+    Unset,
+)
 from baffle.resolution import (
     ExecutionLimits,
     Requirement,
@@ -28,10 +36,12 @@ from baffle.submission import (
     submit,
 )
 from baffle.tracing import TraceCause, TraceVisit, format_trace, walk_trace
+from baffle.types import Component
 from baffle.world import World
 
 
 __all__ = [
+    "Component",
     "Create",
     "Delete",
     "Event",
@@ -55,6 +65,7 @@ __all__ = [
     "TraceCause",
     "TraceEntry",
     "TraceVisit",
+    "Unset",
     "World",
     "format_trace",
     "react",

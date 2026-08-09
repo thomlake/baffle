@@ -15,7 +15,12 @@ from baffle.rules import (
     require,
     sort_rules,
 )
+from baffle.types import Component
 from baffle.world import World
+
+
+POSITION = Component[tuple[int, int]]("position")
+BLOCKED = Component[bool]("blocked")
 
 
 @dataclass(frozen=True)
@@ -25,11 +30,11 @@ class Move(Event):
 
 
 def require_position(world: World, event: Move) -> Iterable[Event]:
-    yield Set(event.entity, "position", event.destination)
+    yield Set(event.entity, POSITION, event.destination)
 
 
 def reject_blocked_move(world: World, event: Move) -> Rejection | None:
-    if world.get(event.entity, "blocked", default=False):
+    if world.get(event.entity, BLOCKED, default=False):
         return Rejection("blocked")
 
     return None
@@ -51,7 +56,7 @@ def test_require_rule_stores_event_type_and_emitter() -> None:
 
     assert rule.event_type is Move
     assert emitted == (
-        Set("player", "position", (1, 2)),
+        Set("player", POSITION, (1, 2)),
     )
 
 
@@ -60,7 +65,7 @@ def test_reject_rule_returns_rejection() -> None:
     move = Move("player", (1, 2))
 
     rejection = rule.run(
-        World({"player": {"blocked": True}}),
+        World({"player": {BLOCKED: True}}),
         move,
     )
 
@@ -73,7 +78,7 @@ def test_reject_rule_may_allow_event() -> None:
     move = Move("player", (1, 2))
 
     rejection = rule.run(
-        World({"player": {"blocked": False}}),
+        World({"player": {BLOCKED: False}}),
         move,
     )
 
@@ -345,9 +350,9 @@ def test_ruleset_preserves_unconstrained_registration_order() -> None:
     first = RequireRule("first", Move, require_position)
     second = RejectRule("second", Move, reject_blocked_move)
 
-    ruleset = Ruleset([first, second])
+    ruleset = Ruleset([second, first])
 
-    assert ruleset.before_rules == (first, second)
+    assert ruleset.before_rules == (second, first)
 
 
 def test_ruleset_rejects_duplicate_names() -> None:
@@ -374,7 +379,7 @@ def test_ruleset_rejects_unknown_ordering_reference() -> None:
         )
 
 
-def test_ruleset_rejects_cross_phase_ordering() -> None:
+def test_ruleset_rejects_cross_sequence_ordering() -> None:
     before_rule = RequireRule("before", Move, require_position)
     react_rule = ReactRule(
         "reaction",
@@ -383,7 +388,7 @@ def test_ruleset_rejects_cross_phase_ordering() -> None:
         after=("before",),
     )
 
-    with pytest.raises(ValueError, match="different phases"):
+    with pytest.raises(ValueError, match="different execution sequences"):
         Ruleset([before_rule, react_rule])
 
 
@@ -394,10 +399,10 @@ def test_ruleset_rejects_ordering_cycle() -> None:
         require_position,
         after=("second",),
     )
-    second = RejectRule(
+    second = RequireRule(
         "second",
         Move,
-        reject_blocked_move,
+        require_position,
         after=("first",),
     )
 

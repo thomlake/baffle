@@ -18,6 +18,7 @@ def test_readme_example_runs() -> None:
     from dataclasses import dataclass
 
     from baffle import (
+        Component,
         Event,
         Rejected,
         Rejection,
@@ -30,6 +31,9 @@ def test_readme_example_runs() -> None:
         require,
         submit,
     )
+
+    position = Component[tuple[int, int]]("position")
+    last_move_failed = Component[bool]("last_move_failed")
 
     @dataclass(frozen=True)
     class Move(Event):
@@ -58,20 +62,23 @@ def test_readme_example_runs() -> None:
 
         return None
 
-    @require(after=("reject_solid_tiles",))
+    @require
     def update_position(world: World, event: EnterTile) -> Iterable[Event]:
         yield Set(
             entity=event.entity,
-            component="position",
+            component=position,
             value=event.destination,
         )
 
     @react
-    def record_failed_move(world: World, event: Rejected) -> Iterable[Event]:
+    def record_failed_move(
+        world: World,
+        event: Rejected,
+    ) -> Iterable[Event]:
         if isinstance(event.root, Move):
             yield Set(
                 entity=event.root.entity,
-                component="last_move_failed",
+                component=last_move_failed,
                 value=True,
             )
 
@@ -79,14 +86,14 @@ def test_readme_example_runs() -> None:
         [require_entry, reject_solid_tiles, update_position, record_failed_move]
     )
 
-    world = World({"player": {"position": (0, 0)}})
+    world = World({"player": {position: (0, 0)}})
 
     trace = submit(world, Move("player", (1, 0)), ruleset)
 
     assert trace.root.status is ResolutionStatus.ABORTED
     assert world.snapshot() == {
         "player": {
-            "position": (0, 0),
-            "last_move_failed": True,
+            position: (0, 0),
+            last_move_failed: True,
         }
     }

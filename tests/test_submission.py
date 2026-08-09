@@ -17,7 +17,25 @@ from baffle.submission import (
     Trace,
     submit,
 )
+from baffle.types import Component
 from baffle.world import World
+
+
+POSITION = Component[tuple[int, int]]("position")
+HEALTH = Component[int]("health")
+BLOCKED = Component[bool]("blocked")
+MARKED = Component[bool]("marked")
+MOVED = Component[bool]("moved")
+_COUNTERS: dict[str, Component[bool]] = {}
+
+
+def counter(name: str) -> Component[bool]:
+    component = _COUNTERS.get(name)
+    if component is None:
+        component = Component[bool](name)
+        _COUNTERS[name] = component
+
+    return component
 
 
 @dataclass(frozen=True)
@@ -72,7 +90,7 @@ def test_reaction_event_records_rule_and_source() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "moved", True)
+        yield Set(event.entity, MOVED, True)
 
     reaction_rule = ReactRule("mark_moved", Move, mark_moved)
     ruleset = Ruleset([reaction_rule])
@@ -87,7 +105,7 @@ def test_reaction_event_records_rule_and_source() -> None:
 
     assert reaction_entry.resolution.event == Set(
         "player",
-        "moved",
+        MOVED,
         True,
     )
     assert reaction_entry.reaction == Reaction(
@@ -110,7 +128,7 @@ def test_accepted_events_react_child_before_parent() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "position", event.destination)
+        yield Set(event.entity, POSITION, event.destination)
 
     def observe(
         world: World,
@@ -126,11 +144,11 @@ def test_accepted_events_react_child_before_parent() -> None:
             ReactRule("observe", Event, observe),
         ]
     )
-    world = World({"player": {"position": (0, 0)}})
+    world = World({"player": {POSITION: (0, 0)}})
 
     step = Step("player", (1, 0))
     move = Move("player", (1, 0))
-    set_position = Set("player", "position", (1, 0))
+    set_position = Set("player", POSITION, (1, 0))
 
     _submit(ruleset, world, step)
 
@@ -148,13 +166,13 @@ def test_reactions_observe_committed_state() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "position", event.destination)
+        yield Set(event.entity, POSITION, event.destination)
 
     def observe(
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        position = world.get(event.entity, "position")
+        position = world.get(event.entity, POSITION)
         assert isinstance(position, tuple)
         observations.append(position)
         return ()
@@ -165,7 +183,7 @@ def test_reactions_observe_committed_state() -> None:
             ReactRule("observe", Move, observe),
         ]
     )
-    world = World({"player": {"position": (0, 0)}})
+    world = World({"player": {POSITION: (0, 0)}})
 
     _submit(
         ruleset,
@@ -254,7 +272,7 @@ def test_rejected_reaction_records_rejected_as_source() -> None:
         world: World,
         event: Rejected,
     ) -> Iterable[Event]:
-        yield Set("player", "blocked", True)
+        yield Set("player", BLOCKED, True)
 
     reaction_rule = ReactRule("mark_blocked", Rejected, mark_blocked)
     ruleset = Ruleset(
@@ -279,7 +297,7 @@ def test_rejected_reaction_records_rejected_as_source() -> None:
         source=ResolutionRef(0),
     )
     assert trace.observed_event(ResolutionRef(0)) == expected_source
-    assert world.get("player", "blocked") is True
+    assert world.get("player", BLOCKED) is True
 
 
 def test_rejection_reactions_observe_rolled_back_state() -> None:
@@ -289,7 +307,7 @@ def test_rejection_reactions_observe_rolled_back_state() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "health", 2)
+        yield Set(event.entity, HEALTH, 2)
 
     def reject_move(
         world: World,
@@ -301,7 +319,7 @@ def test_rejection_reactions_observe_rolled_back_state() -> None:
         world: World,
         event: Rejected,
     ) -> Iterable[Event]:
-        health = world.get("player", "health")
+        health = world.get("player", HEALTH)
         assert isinstance(health, int)
         observations.append(health)
         return ()
@@ -313,7 +331,7 @@ def test_rejection_reactions_observe_rolled_back_state() -> None:
             ReactRule("observe", Rejected, observe),
         ]
     )
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     _submit(
         ruleset,
@@ -322,7 +340,7 @@ def test_rejection_reactions_observe_rolled_back_state() -> None:
     )
 
     assert observations == [3]
-    assert world.get("player", "health") == 3
+    assert world.get("player", HEALTH) == 3
 
 
 def test_rolled_back_events_do_not_trigger_accepted_reactions() -> None:
@@ -332,7 +350,7 @@ def test_rolled_back_events_do_not_trigger_accepted_reactions() -> None:
         world: World,
         event: Move,
     ) -> Iterable[Event]:
-        yield Set(event.entity, "health", 2)
+        yield Set(event.entity, HEALTH, 2)
 
     def reject_move(
         world: World,
@@ -354,7 +372,7 @@ def test_rolled_back_events_do_not_trigger_accepted_reactions() -> None:
             ReactRule("observe_set", Set, observe_set),
         ]
     )
-    world = World({"player": {"health": 3}})
+    world = World({"player": {HEALTH: 3}})
 
     _submit(
         ruleset,
@@ -410,16 +428,16 @@ def test_all_reactions_to_one_resolution_observe_same_state() -> None:
         event: Move,
     ) -> Iterable[Event]:
         observations.append(
-            bool(world.get("player", "marked", default=False))
+            bool(world.get("player", MARKED, default=False))
         )
-        yield Set("player", "marked", True)
+        yield Set("player", MARKED, True)
 
     def second(
         world: World,
         event: Move,
     ) -> Iterable[Event]:
         observations.append(
-            bool(world.get("player", "marked", default=False))
+            bool(world.get("player", MARKED, default=False))
         )
         return ()
 
@@ -438,7 +456,7 @@ def test_all_reactions_to_one_resolution_observe_same_state() -> None:
     )
 
     assert observations == [False, False]
-    assert world.get("player", "marked") is True
+    assert world.get("player", MARKED) is True
 
 
 def test_submission_event_budget_spans_reaction_roots() -> None:
@@ -598,7 +616,7 @@ def test_limit_error_trace_reflects_committed_state() -> None:
         world: World,
         event: Marker,
     ) -> Iterable[Event]:
-        yield Set("counter", event.name, True)
+        yield Set("counter", counter(event.name), True)
         yield Marker(event.name + "!")
 
     ruleset = Ruleset([ReactRule("cascade", Marker, cascade)])
@@ -623,10 +641,15 @@ def test_limit_error_trace_reflects_committed_state() -> None:
 
     # Every committed change is accounted for by an entry in the trace.
     assert committed == {
-        Set("counter", "a", True),
-        Set("counter", "a!", True),
+        Set("counter", counter("a"), True),
+        Set("counter", counter("a!"), True),
     }
-    assert world.snapshot() == {"counter": {"a": True, "a!": True}}
+    assert world.snapshot() == {
+        "counter": {
+            counter("a"): True,
+            counter("a!"): True,
+        }
+    }
 
 
 def test_ruleset_rejects_require_rule_on_rejected() -> None:

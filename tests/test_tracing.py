@@ -8,7 +8,11 @@ from baffle.resolution import Requirement, ResolutionStatus
 from baffle.rules import ReactRule, RejectRule, RequireRule, Ruleset
 from baffle.submission import Reaction, ResolutionRef, Trace, submit
 from baffle.tracing import format_trace, walk_trace
+from baffle.types import Component
 from baffle.world import World
+
+
+POSITION = Component[int]("position")
 
 
 @dataclass(frozen=True)
@@ -31,7 +35,7 @@ def _accepted_trace() -> Trace:
         yield Move(event.entity)
 
     def require_position(world: World, event: Move) -> Iterable[Event]:
-        yield Set(event.entity, "position", 1)
+        yield Set(event.entity, POSITION, 1)
 
     def mark_move(world: World, event: Move) -> Iterable[Event]:
         yield Marker("move")
@@ -84,8 +88,8 @@ def test_trace_resolves_nested_reference() -> None:
     trace = _accepted_trace()
     reference = ResolutionRef(0, (0, 0))
 
-    assert trace.resolution(reference).event == Set("player", "position", 1)
-    assert trace.observed_event(reference) == Set("player", "position", 1)
+    assert trace.resolution(reference).event == Set("player", POSITION, 1)
+    assert trace.observed_event(reference) == Set("player", POSITION, 1)
 
 
 def test_walk_trace_visits_requirements_and_reactions_causally() -> None:
@@ -97,7 +101,7 @@ def test_walk_trace_visits_requirements_and_reactions_causally() -> None:
     ] == [
         (0, ResolutionRef(0), Step("player")),
         (1, ResolutionRef(0, (0,)), Move("player")),
-        (2, ResolutionRef(0, (0, 0)), Set("player", "position", 1)),
+        (2, ResolutionRef(0, (0, 0)), Set("player", POSITION, 1)),
         (2, ResolutionRef(1), Marker("move")),
         (1, ResolutionRef(2), Marker("step")),
     ]
@@ -140,7 +144,7 @@ def test_format_trace_formats_comprehensive_causal_tree() -> None:
             "[0] ACCEPTED Step(entity='player')",
             "  require require_move -> [0:0] ACCEPTED Move(entity='player')",
             "    require require_position -> [0:0.0] ACCEPTED "
-            "Set(entity='player', component='position', value=1)",
+            "Set(entity='player', component=position, value=1)",
             "    react mark_move on Move(entity='player') -> [1] ACCEPTED "
             "Marker(name='move')",
             "  react mark_step on Step(entity='player') -> [2] ACCEPTED "

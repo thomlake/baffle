@@ -1,8 +1,9 @@
 """Events processed by Baffle."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
-from baffle.types import ComponentDict, ComponentValue
+from baffle.types import Component, ComponentDict
 from baffle.world import World
 
 
@@ -56,12 +57,23 @@ class Delete(Event):
 
 
 @dataclass(frozen=True)
-class Set(Event):
+class Set[T](Event):
     """Set or create a component on an existing entity."""
 
     entity: str
-    component: str
-    value: ComponentValue
+    component: Component[T]
+    value: T
 
     def apply(self, world: World) -> None:
         world.set(self.entity, self.component, self.value)
+
+
+@dataclass(frozen=True)
+class Unset(Event):
+    """Remove a component from an existing entity."""
+
+    entity: str
+    component: Component[Any]
+
+    def apply(self, world: World) -> None:
+        world.unset(self.entity, self.component)
