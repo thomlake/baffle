@@ -1,6 +1,6 @@
 from demo import gridworld
 
-from baffle import Ruleset, submit
+from baffle import submit
 
 
 def test_recursive_push_composes_with_collision_and_position_update() -> None:
