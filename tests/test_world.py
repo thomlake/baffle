@@ -16,11 +16,20 @@ def test_component_requires_a_name() -> None:
         Component[int]("")
 
 
-def test_components_are_nominal_keys() -> None:
+def test_components_are_name_based_keys() -> None:
     first = Component[int]("value")
     second = Component[str]("value")
 
-    assert first != second
+    assert first == second
+    assert hash(first) == hash(second)
+
+
+def test_world_lookup_accepts_reconstructed_component() -> None:
+    original = Component[int]("value")
+    reconstructed = Component[int]("value")
+    world = World({"entity": {original: 3}})
+
+    assert world.get("entity", reconstructed) == 3
 
 
 def test_world_rejects_string_component_keys() -> None:

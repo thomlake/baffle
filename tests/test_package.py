@@ -20,20 +20,18 @@ def test_readme_example_runs() -> None:
     from baffle import (
         Component,
         Event,
-        Rejected,
         Rejection,
-        ResolutionStatus,
         Ruleset,
         Set,
         World,
-        react,
+        format_trace,
         reject,
         require,
         submit,
     )
 
     position = Component[tuple[int, int]]("position")
-    last_move_failed = Component[bool]("last_move_failed")
+    solid = Component[bool]("solid")
 
     @dataclass(frozen=True)
     class Move(Event):
@@ -46,54 +44,36 @@ def test_readme_example_runs() -> None:
         destination: tuple[int, int]
 
     @require
-    def require_entry(world: World, event: Move) -> Iterable[Event]:
-        yield EnterTile(
-            entity=event.entity,
-            destination=event.destination,
-        )
+    def enter_tile(world: World, event: Move) -> Iterable[Event]:
+        yield EnterTile(event.entity, event.destination)
 
     @reject
-    def reject_solid_tiles(
-        world: World,
-        event: EnterTile,
-    ) -> Rejection | None:
-        if event.destination == (1, 0):
-            return Rejection("solid")
+    def reject_solids(world: World, event: EnterTile) -> Rejection | None:
+        for entity in world.query(position, solid):
+            if world.get(entity, position) == event.destination:
+                return Rejection("solid")
 
         return None
 
-    @require
+    @require(after=("reject_solids",))
     def update_position(world: World, event: EnterTile) -> Iterable[Event]:
-        yield Set(
-            entity=event.entity,
-            component=position,
-            value=event.destination,
-        )
+        yield Set(event.entity, position, event.destination)
 
-    @react
-    def record_failed_move(
-        world: World,
-        event: Rejected,
-    ) -> Iterable[Event]:
-        if isinstance(event.root, Move):
-            yield Set(
-                entity=event.root.entity,
-                component=last_move_failed,
-                value=True,
-            )
-
-    ruleset = Ruleset(
-        [require_entry, reject_solid_tiles, update_position, record_failed_move]
+    ruleset = Ruleset([enter_tile, reject_solids, update_position])
+    world = World(
+        {
+            "player": {position: (0, 0)},
+            "wall": {position: (1, 0), solid: True},
+        }
     )
 
-    world = World({"player": {position: (0, 0)}})
+    submit(world, Move("player", (0, 1)), ruleset)
+    assert world.get("player", position) == (0, 1)
 
     trace = submit(world, Move("player", (1, 0)), ruleset)
 
-    assert trace.root.status is ResolutionStatus.ABORTED
-    assert world.snapshot() == {
-        "player": {
-            position: (0, 0),
-            last_move_failed: True,
-        }
-    }
+    assert world.get("player", position) == (0, 1)
+    assert trace.root.aborted
+    assert trace.root.rejected_resolution is not None
+    assert trace.root.rejected_resolution.rejection == Rejection("solid")
+    assert format_trace(trace).endswith("reject reject_solids: solid")

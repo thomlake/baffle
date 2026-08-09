@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from typing import Any
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True)
 class Component[T]:
-    """A component key carrying the type of its associated value."""
+    """A name-based component key carrying its value type annotation."""
 
     name: str
 
@@ -23,6 +23,7 @@ class Component[T]:
         return self.name
 
 
-# Components are nominal keys shared by the rules that define a vocabulary.
+# A component's type parameter guides static analysis; its name is its runtime
+# identity, just as a typed dictionary key's annotation is not part of the key.
 type ComponentDict = Mapping[Component[Any], object]
 type StateDict = Mapping[str, ComponentDict]

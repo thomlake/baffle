@@ -78,6 +78,18 @@ class EntityTag(StrEnum):
     TOGGLE = "toggle"
 
 
+ENTITY_SYMBOLS: dict[EntityTag, str] = {
+    EntityTag.PLAYER: "@",
+    EntityTag.WALL: "#",
+    EntityTag.BLOCK: "B",
+    EntityTag.DOOR: "D",
+    EntityTag.KEY: "K",
+    EntityTag.SWITCH_UNPRESSED: "=",
+    EntityTag.SWITCH_PRESSED: "-",
+    EntityTag.TOGGLE: "=",
+}
+
+
 STATUS = Component[Status]("status")
 BOUNDS = Component[Vec2]("bounds")
 STATIC_SOLID_MATRIX = Component[tuple[str, ...]]("static_solid_matrix")
@@ -92,18 +104,6 @@ KEY = Component[int]("key")
 LOCK = Component[Component[int]]("lock")
 SWITCH_SIGNAL = Component[tuple[str, ...]]("switch_signal")
 SWITCH_PRESSED = Component[bool]("switch_pressed")
-
-
-ENTITY_SYMBOLS: dict[EntityTag, str] = {
-    EntityTag.PLAYER: "@",
-    EntityTag.WALL: "#",
-    EntityTag.BLOCK: "B",
-    EntityTag.DOOR: "D",
-    EntityTag.KEY: "K",
-    EntityTag.SWITCH_UNPRESSED: "=",
-    EntityTag.SWITCH_PRESSED: "-",
-    EntityTag.TOGGLE: "=",
-}
 
 
 # ------ #
