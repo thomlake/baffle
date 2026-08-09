@@ -60,10 +60,10 @@ class Entity(StrEnum):
 
 
 class Component(StrEnum):
-    WIDTH = "width"
-    HEIGHT = "height"
     STATUS = "status"
-    SYMBOL = "symbol"
+    BOUNDS = "bounds"
+    STATIC_SOLID_MATRIX = "static_solid_matrix"
+    TAG = "tag"
     POSITION = "position"
     SOLID = "solid"
     PUSHABLE = "pushable"
@@ -72,12 +72,38 @@ class Component(StrEnum):
     COLLECTOR = "collector"
     KEY = "key"
     LOCK = "lock"
+    SWITCH_UNPRESSED = "switch_unpressed"
+    SWITCH_PRESSED = "switch_pressed"
+    TOGGLE = "toggle"
 
 
 class Status(StrEnum):
     RUNNING = "running"
     SUCCESS = "success"
     FAILURE = "failure"
+
+
+class EntityTag(StrEnum):
+    PLAYER = "player"
+    WALL = "wall"
+    BLOCK = "block"
+    DOOR = "door"
+    KEY = "key"
+    SWITCH_UNPRESSED = "switch_unpressed"
+    SWITCH_PRESSED = "switch_pressed"
+    TOGGLE = "toggle"
+
+
+ENTITY_SYMBOLS: dict[str, str] = {
+    EntityTag.PLAYER: "@",
+    EntityTag.WALL: "#",
+    EntityTag.BLOCK: "B",
+    EntityTag.DOOR: "D",
+    EntityTag.KEY: "K",
+    EntityTag.SWITCH_UNPRESSED: "=",
+    EntityTag.SWITCH_PRESSED: "-",
+    EntityTag.TOGGLE: "=",
+}
 
 
 # ------ #
@@ -107,16 +133,53 @@ class Collect(Event):
     taker: str
     giver: str
     item: str
-    count: int = 1
+
+
+@dataclass(frozen=True)
+class SwitchSignal(Event):
+    value: tuple[str, ...]
+    sender: str
 
 
 # ------- #
 # Helpers #
 # ------- #
 
+def ensure_str(value) -> str:
+    if isinstance(value, str):
+        return value
+
+    raise ValueError(f"value {value!r} is not a valid `str`")
+
+
+def ensure_int(value) -> int:
+    if isinstance(value, int):
+        return value
+
+    raise ValueError(f"value {value!r} is not a valid `int`")
+
+
+def ensure_vec2(value) -> Vec2:
+    if (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and isinstance(value[0], int)
+        and isinstance(value[1], int)
+    ):
+        return value
+
+    raise ValueError(f"value {value!r} is not a valid `Vec2`")
+
+
+def ensure_tuple_of_str(value) -> tuple[str, ...]:
+    if all(isinstance(x, str) for x in value):
+        return value
+
+    raise ValueError(f"value {value!r} is not a valid `tuple[str, ...]`")
+
+
 def get_grid_bounds(world: World) -> Vec2:
-    w: int = world.get(Entity.GAME, Component.WIDTH)  # type: ignore
-    h: int = world.get(Entity.GAME, Component.HEIGHT)  # type: ignore
+    w, h = ensure_vec2(world.get(Entity.GAME, Component.BOUNDS))
     return w, h
 
 
@@ -132,7 +195,7 @@ def game_over(world: World, event: Event):
 
 @require
 def enter_tile(world: World, event: Move):
-    position: Vec2 = world.get(event.entity, Component.POSITION)  # type: ignore
+    position = ensure_vec2(world.get(event.entity, Component.POSITION))
     destination = add(event.direction, position)
     yield EnterTile(
         entity=event.entity,
@@ -159,43 +222,43 @@ def push(world: World, event: EnterTile):
             yield Move(entity=entity, direction=event.direction)
 
 
-@require(after=("push",))
+@require
 def unlock(world: World, event: EnterTile):
     for entity, components in world.entities.items():
-        lock: str | None = components.get(Component.LOCK)  # type: ignore
-        if not lock:
+        if (
+            components.get(Component.POSITION) == event.position
+            and isinstance((lock := components.get(Component.LOCK)), str)
+            and (count := ensure_int(world.get(event.entity, lock, default=0))) > 0
+        ):
+            yield Set(entity=event.entity, component=lock, value=count - 1)
+            yield Delete(entity=entity)
+
+
+@reject
+def solid_collision(world: World, event: EnterTile):
+    for entity, components in world.entities.items():
+        if not components.get(Component.SOLID):
             continue
 
-        position = components.get(Component.POSITION)
-        count: int = world.get(event.entity, lock, default=0)  # type: ignore
-        if position == event.position and count > 0:
-            yield Set(entity=event.entity, component=lock, value=count - 1)
-            yield Set(entity=entity, component=Component.LOCK, value=False)
-            yield Set(entity=entity, component=Component.SOLID, value=False)
-            yield Set(entity=entity, component=Component.SYMBOL, value="O")
-
-
-@reject(after=("unlock",))
-def solid(world: World, event: EnterTile):
-    for entity, components in world.entities.items():
-        position = components.get(Component.POSITION)
-        if position == event.position and components.get(Component.SOLID):
+        if (position := components.get(Component.POSITION)) == event.position:
             return Rejection(f"solid {entity} at position {position}")
 
 
-@react
-def collect(world: World, event: EnterTile):
-    if not world.get(event.entity, Component.COLLECTOR, default=None):
-        return
+@reject
+def static_solid_collision(world: World, event: EnterTile):
+    matrix = ensure_tuple_of_str(
+        world.get(
+            entity=Entity.GAME,
+            component=Component.STATIC_SOLID_MATRIX,
+            default=None,
+        ),
+    )
+    x, y = event.position
+    if matrix and matrix[y][x] == "#":
+        return Rejection(f"static solid at position {event.position}")
 
-    for entity, components in world.entities.items():
-        position = components.get(Component.POSITION)
-        collectable: str = components.get(Component.COLLECTABLE)  # type: ignore
-        if position == event.position and collectable:
-            yield Collect(taker=event.entity, giver=entity, item=collectable)
 
-
-@reject(after=("solid",))
+@reject
 def grid_bounds(world: World, event: EnterTile):
     w, h = get_grid_bounds(world)
     x, y = event.position
@@ -206,7 +269,7 @@ def grid_bounds(world: World, event: EnterTile):
     return Rejection(f"tile {x},{y} out of bounds for {w}x{h} (WxH) grid")
 
 
-@require(after=("grid_bounds",))
+@require
 def set_position(world: World, event: EnterTile):
     yield Set(
         entity=event.entity,
@@ -215,12 +278,71 @@ def set_position(world: World, event: EnterTile):
     )
 
 
+@react
+def collectable(world: World, event: EnterTile):
+    if Component.COLLECTOR not in world.entities[event.entity]:
+        return
+
+    for entity, components in world.entities.items():
+        if (
+            components.get(Component.POSITION) == event.position
+            and (collectable := components.get(Component.COLLECTABLE))
+        ):
+            collectable = ensure_str(collectable)
+            yield Collect(taker=event.entity, giver=entity, item=collectable)
+
+
 @require
-def collect_item(world: World, event: Collect):
-    if event.taker in world and event.giver in world:
-        taker_current: int = world.get(event.taker, event.item, default=0)  # type: ignore
+def collect(world: World, event: Collect):
+    if event.taker in world.entities and event.giver in world.entities:
+        taker_current = ensure_int(world.entities[event.taker].get(event.item, 0))
         yield Set(entity=event.taker, component=event.item, value=taker_current + 1)
         yield Delete(entity=event.giver)
+
+
+@react
+def switch_unpressed(world: World, event: EnterTile):
+    if not world.get(event.entity, Component.SOLID, default=None):
+        return
+
+    for entity, components in world.entities.items():
+        if (
+            components.get(Component.POSITION) == event.position
+            and (value := components.get(Component.SWITCH_UNPRESSED))
+        ):
+            value = ensure_tuple_of_str(value)
+            yield SwitchSignal(
+                value=value,
+                sender=entity,
+            )
+
+
+@require
+def switch_pressed(world: World, event: SwitchSignal):
+    signal_value = event.value
+    match signal_value:
+        case ("delete", str(entity)):
+            if entity in world.entities:
+                yield Delete(entity=entity)
+
+            yield Set(
+                entity=event.sender,
+                component=Component.SWITCH_UNPRESSED,
+                value=False,
+            )
+            yield Set(
+                entity=event.sender,
+                component=Component.SWITCH_PRESSED,
+                value=True,
+            )
+            yield Set(
+                entity=event.sender,
+                component=Component.TAG,
+                value=EntityTag.SWITCH_PRESSED,
+            )
+
+        case _:
+            raise ValueError(f"unknown signal: {signal_value!r}")
 
 
 # --------- #
@@ -267,14 +389,18 @@ def format_controls():
 
 def format_world(world: World):
     w, h = get_grid_bounds(world)
-    grid: list[list[str]] = [w*["."] for _ in range(h)]
     legend: dict[str, list[str]] = {}
+    grid: list[list[str]] = [w*["."] for _ in range(h)]
+    if (matrix := world.entities[Entity.GAME].get(Component.STATIC_SOLID_MATRIX)):
+        grid = [list(row) for row in ensure_tuple_of_str(matrix)]
 
     for entity, components in reversed(list(world.entities.items())):
-        position: Vec2 | None = components.get(Component.POSITION)  # type: ignore
-        symbol: str | None = components.get(Component.SYMBOL)  # type: ignore
-        if position and symbol:
-            x, y = position
+        if (
+            (position := components.get(Component.POSITION))
+            and (tag := components.get(Component.TAG))
+            and (symbol := ENTITY_SYMBOLS.get(ensure_str(tag)))
+        ):
+            x, y = ensure_vec2(position)
             grid[y][x] = symbol
             if symbols := legend.get(symbol):
                 symbols.append(entity)
@@ -301,68 +427,95 @@ def read_input():
                 case _:
                     raise ValueError(f"unknown action {action!r}")
 
-        print(f"- invalid input {key!r}", flush=True)
+        print(f"\n- invalid input {key!r}", flush=True)
 
 
 def main():
     ruleset = Ruleset(
         [
             game_over,
-            collect_item,
+            collect,
+            switch_pressed,
             enter_tile,
             push,
             unlock,
-            solid,
+            solid_collision,
             grid_bounds,
+            static_solid_collision,
             set_position,
-            collect,
+            collectable,
+            switch_unpressed,
         ]
     )
+
+    static_solid_matrix = (
+        ".........",
+        ".........",
+        "......#..",
+        ".........",
+        ".........",
+    )
+
+    # .........
+    # .@BB.#...
+    # ......#..
+    # .K.DD=...
+    # .........
 
     world = World(
         {
             Entity.GAME: {
-                Component.WIDTH: 9,
-                Component.HEIGHT: 5,
                 Component.STATUS: Status.RUNNING,
+                Component.BOUNDS: (9, 5),
+                Component.STATIC_SOLID_MATRIX: static_solid_matrix,
             },
             Entity.PLAYER: {
-                Component.SYMBOL: "@",
+                Component.TAG: EntityTag.PLAYER,
                 Component.POSITION: (1, 1),
                 Component.SOLID: True,
                 Component.PUSHER: True,
                 Component.COLLECTOR: True,
             },
             "block-1": {
+                Component.TAG: EntityTag.BLOCK,
                 Component.POSITION: (2, 1),
-                Component.SYMBOL: "#",
                 Component.SOLID: True,
                 Component.PUSHER: True,
                 Component.PUSHABLE: True,
             },
             "block-2": {
+                Component.TAG: EntityTag.BLOCK,
                 Component.POSITION: (3, 1),
-                Component.SYMBOL: "#",
                 Component.SOLID: True,
                 Component.PUSHER: True,
                 Component.PUSHABLE: True,
             },
             "key-1": {
+                Component.TAG: EntityTag.KEY,
                 Component.POSITION: (1, 3),
-                Component.SYMBOL: "k",
                 Component.COLLECTABLE: Component.KEY,
             },
             "door-1": {
+                Component.TAG: EntityTag.DOOR,
                 Component.POSITION: (3, 3),
-                Component.SYMBOL: "X",
                 Component.SOLID: True,
                 Component.LOCK: Component.KEY,
             },
             "door-2": {
+                Component.TAG: EntityTag.DOOR,
                 Component.POSITION: (4, 3),
-                Component.SYMBOL: "X",
                 Component.SOLID: True,
                 Component.LOCK: Component.KEY,
+            },
+            "wall-1": {
+                Component.TAG: EntityTag.WALL,
+                Component.POSITION: (5, 1),
+                Component.SOLID: True,
+            },
+            "switch-1": {
+                Component.TAG: EntityTag.SWITCH_UNPRESSED,
+                Component.POSITION: (5, 3),
+                Component.SWITCH_UNPRESSED: ("delete", "wall-1"),
             },
         },
     )
@@ -386,6 +539,8 @@ def main():
         print("Trace:")
         print(format_trace(trace))
         print()
+
+        turn += 1
         print("Turn:", turn)
         print(format_world(world))
 
