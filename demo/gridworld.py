@@ -242,7 +242,11 @@ def collectable(world: World, event: EnterTile):
 
 @require
 def collect(world: World, event: Collect):
-    if event.taker in world and event.giver in world:
+    if (
+        event.taker in world
+        and event.giver in world
+        and world.get(event.giver, COLLECTABLE, default=None) == event.item
+    ):
         taker_current = world.get(event.taker, event.item, default=0)
         yield Set(entity=event.taker, component=event.item, value=taker_current + 1)
         yield Delete(entity=event.giver)
@@ -266,23 +270,27 @@ def switch_pressed(world: World, event: SwitchSignal):
     signal_value = event.value
     match signal_value:
         case ("delete", str(entity)):
+            # Check that conditions are still valid?
+            # Ugh, cumbersome.
+
             if entity in world:
                 yield Delete(entity=entity)
 
-            yield Unset(
-                entity=event.sender,
-                component=SWITCH_SIGNAL,
-            )
-            yield Set(
-                entity=event.sender,
-                component=SWITCH_PRESSED,
-                value=True,
-            )
-            yield Set(
-                entity=event.sender,
-                component=TAG,
-                value=EntityTag.SWITCH_PRESSED,
-            )
+            if event.sender in world:
+                yield Unset(
+                    entity=event.sender,
+                    component=SWITCH_SIGNAL,
+                )
+                yield Set(
+                    entity=event.sender,
+                    component=SWITCH_PRESSED,
+                    value=True,
+                )
+                yield Set(
+                    entity=event.sender,
+                    component=TAG,
+                    value=EntityTag.SWITCH_PRESSED,
+                )
 
         case _:
             raise ValueError(f"unknown signal: {signal_value!r}")
