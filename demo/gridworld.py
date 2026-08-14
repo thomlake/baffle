@@ -10,7 +10,6 @@ from baffle import (
     Rejection,
     Ruleset,
     Set,
-    Unset,
     World,
     format_trace,
     react,
@@ -94,16 +93,20 @@ STATUS = Component[Status]("status")
 BOUNDS = Component[Vec2]("bounds")
 STATIC_SOLID_MATRIX = Component[tuple[str, ...]]("static_solid_matrix")
 TAG = Component[EntityTag]("tag")
+
 POSITION = Component[Vec2]("position")
 SOLID = Component[bool]("solid")
 PUSHABLE = Component[bool]("pushable")
 PUSHER = Component[bool]("pusher")
-COLLECTABLE = Component[Component[int]]("collectable")
+
+COLLECTABLE = Component[tuple[Component[int], int]]("collectable")
 COLLECTOR = Component[bool]("collector")
+
 KEY = Component[int]("key")
 LOCK = Component[Component[int]]("lock")
-SWITCH_SIGNAL = Component[tuple[str, ...]]("switch_signal")
-SWITCH_PRESSED = Component[bool]("switch_pressed")
+
+SWITCH_STATUS = Component[bool]("switch_status")
+ON_PRESS_SWITCH = Component[str]("on_press_switch")
 
 
 # ------ #
@@ -135,16 +138,15 @@ class EnterTile(Event):
 
 @dataclass(frozen=True)
 class Collect(Event):
-    taker: str
-    giver: str
-    item: Component[int]
+    collector: str
+    collectable: str
 
 
 @dataclass(frozen=True)
-class SwitchSignal(Event):
-    value: tuple[str, ...]
-    sender: str
-
+class PressSwitch(Event):
+    presser: str
+    switch: str
+    
 
 # ----- #
 # Rules #
@@ -201,7 +203,7 @@ def solid_collision(world: World, event: EnterTile):
         position = world.get(entity, POSITION)
         if world.get(entity, SOLID) and position == event.position:
             return Rejection(
-                f"solid {entity} at position {position}"
+                f"solid {entity!r} at position {position}"
             )
 
 
@@ -227,73 +229,65 @@ def set_position(world: World, event: EnterTile):
 
 
 @react
-def collectable(world: World, event: EnterTile):
+def trigger_collect(world: World, event: EnterTile):
     if not world.has(event.entity, COLLECTOR):
         return
 
     for entity in world.query(POSITION, COLLECTABLE):
         if world.get(entity, POSITION) == event.position:
-            yield Collect(
-                taker=event.entity,
-                giver=entity,
-                item=world.get(entity, COLLECTABLE),
-            )
+            yield Collect(collector=event.entity, collectable=entity)
 
 
 @require
-def collect(world: World, event: Collect):
+def execute_collect(world: World, event: Collect):
     if (
-        event.taker in world
-        and event.giver in world
-        and world.get(event.giver, COLLECTABLE, default=None) == event.item
+        event.collector in world
+        and (collectable := world.get(event.collectable, COLLECTABLE, default=None))
     ):
-        taker_current = world.get(event.taker, event.item, default=0)
-        yield Set(entity=event.taker, component=event.item, value=taker_current + 1)
-        yield Delete(entity=event.giver)
+        component, amount = collectable
+        current = world.get(event.collector, component, default=0)
+        yield Set(entity=event.collector, component=component, value=current + amount)
+        yield Delete(entity=event.collectable)
 
 
 @react
-def switch_unpressed(world: World, event: EnterTile):
-    if not world.get(event.entity, SOLID, default=False):
+def trigger_press_switch(world: World, event: EnterTile):
+    if not world.has(event.entity, SOLID):
         return
-
-    for entity in world.query(POSITION, SWITCH_SIGNAL):
+    
+    for entity in world.query(POSITION, SWITCH_STATUS):
         if world.get(entity, POSITION) == event.position:
-            yield SwitchSignal(
-                value=world.get(entity, SWITCH_SIGNAL),
-                sender=entity,
-            )
+            yield PressSwitch(presser=event.entity, switch=entity)
+
+
+@reject
+def validate_press_switch(world: World, event: PressSwitch):
+    if world.get(event.switch, SWITCH_STATUS, default=False):
+        return Rejection(f"switch {event.switch!r} is already pressed")
 
 
 @require
-def switch_pressed(world: World, event: SwitchSignal):
-    signal_value = event.value
-    match signal_value:
+def execute_press_switch(world: World, event: PressSwitch):
+    command = world.get(event.switch, ON_PRESS_SWITCH)
+    match command:
         case ("delete", str(entity)):
-            # Check that conditions are still valid?
-            # Ugh, cumbersome.
-
             if entity in world:
-                yield Delete(entity=entity)
-
-            if event.sender in world:
-                yield Unset(
-                    entity=event.sender,
-                    component=SWITCH_SIGNAL,
-                )
-                yield Set(
-                    entity=event.sender,
-                    component=SWITCH_PRESSED,
-                    value=True,
-                )
-                yield Set(
-                    entity=event.sender,
-                    component=TAG,
-                    value=EntityTag.SWITCH_PRESSED,
-                )
+                yield Delete(entity)
 
         case _:
-            raise ValueError(f"unknown signal: {signal_value!r}")
+            raise ValueError(f"Unknown switch command: {command!r}")
+
+    if event.switch in world:
+        yield Set(
+            entity=event.switch,
+            component=SWITCH_STATUS,
+            value=True,
+        )
+        yield Set(
+            entity=event.switch,
+            component=TAG,
+            value=EntityTag.SWITCH_PRESSED,
+        )
 
 
 # --------- #
@@ -381,16 +375,19 @@ def create_ruleset() -> Ruleset:
     return Ruleset(
         [
             game_over,
-            collect,
-            switch_pressed,
+            # Reaction Execution
+            execute_collect,
+            execute_press_switch,
+            # Physics
             enter_tile,
             push,
             unlock,
             solid_collision,
             grid_geometry,
             set_position,
-            collectable,
-            switch_unpressed,
+            # Reaction Trigger
+            trigger_collect,
+            trigger_press_switch,
         ]
     )
 
@@ -441,7 +438,7 @@ def create_world() -> World:
             "key-1": {
                 TAG: EntityTag.KEY,
                 POSITION: (1, 3),
-                COLLECTABLE: KEY,
+                COLLECTABLE: (KEY, 1),
             },
             "door-1": {
                 TAG: EntityTag.DOOR,
@@ -463,7 +460,8 @@ def create_world() -> World:
             "switch-1": {
                 TAG: EntityTag.SWITCH_UNPRESSED,
                 POSITION: (5, 3),
-                SWITCH_SIGNAL: ("delete", "wall-1"),
+                SWITCH_STATUS: False,
+                ON_PRESS_SWITCH: ("delete", "wall-1"),
             },
         },
     )
@@ -500,5 +498,5 @@ def main():
         print(format_world(world))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
