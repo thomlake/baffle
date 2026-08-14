@@ -40,43 +40,43 @@ def update_board(board: Board, position: Vec2, player: str) -> Board:
     return new_board
 
 
-def check_win_condition(board: Board, n: int, player: str, position: Vec2) -> bool:
-    """Return whether the last move completed a line of the requested length."""
-    last_j, last_i = position
+def winning_line(
+    board: Board,
+    n: int,
+    player: str,
+    position: Vec2,
+) -> tuple[Vec2, ...]:
+    """Return the winning line completed by the latest move, if one exists."""
+    last_x, last_y = position
     height = len(board)
     width = len(board[0])
+    axes = ((1, 0), (0, 1), (1, 1), (1, -1))
 
-    # Search in both directions so the latest mark can fall anywhere in the line.
-    axes = [
-        (0, 1),
-        (1, 0),
-        (1, 1),
-        (1, -1),
-    ]
-
-    for di, dj in axes:
-        count = 1
+    for dx, dy in axes:
+        before: list[Vec2] = []
+        after: list[Vec2] = []
 
         for step in range(1, n):
-            i = last_i + (di * step)
-            j = last_j + (dj * step)
-            if 0 <= i < height and 0 <= j < width and board[i][j] == player:
-                count += 1
+            x = last_x - dx * step
+            y = last_y - dy * step
+            if 0 <= x < width and 0 <= y < height and board[y][x] == player:
+                before.append((x, y))
             else:
                 break
 
         for step in range(1, n):
-            i = last_i - (di * step)
-            j = last_j - (dj * step)
-            if 0 <= i < height and 0 <= j < width and board[i][j] == player:
-                count += 1
+            x = last_x + dx * step
+            y = last_y + dy * step
+            if 0 <= x < width and 0 <= y < height and board[y][x] == player:
+                after.append((x, y))
             else:
                 break
 
-        if count >= n:
-            return True
+        line = (*reversed(before), position, *after)
+        if len(line) >= n:
+            return line[:n]
 
-    return False
+    return ()
 
 
 # ---------- #
@@ -88,6 +88,8 @@ BOUNDS = Component[Vec2]("bounds")
 BOARD = Component[Board]("board")
 WIN_LENGTH = Component[int]("win_length")
 WINNER = Component[str]("winner")
+WINNING_CELLS = Component[tuple[Vec2, ...]]("winning_cells")
+TIED = Component[bool]("tied")
 
 
 # ------ #
@@ -108,6 +110,8 @@ class Mark(Event):
 def game_over(world: World, event: Mark):
     if (winner := world.get(GAME, WINNER, default=None)):
         return Rejection(f"GAME OVER (winner: {winner})")
+    if world.get(GAME, TIED, default=False):
+        return Rejection("GAME OVER (tie)")
 
 
 @reject
@@ -138,12 +142,16 @@ def claim_position(world: World, event: Mark):
 
 
 @react
-def won(world: World, event: Mark):
+def finish_game(world: World, event: Mark):
     board = world.get(GAME, BOARD)
     n = world.get(GAME, WIN_LENGTH)
-    did_win = check_win_condition(board, n, event.player, event.position)
-    if did_win:
+    line = winning_line(board, n, event.player, event.position)
+
+    if line:
         yield Set(GAME, WINNER, event.player)
+        yield Set(GAME, WINNING_CELLS, line)
+    elif all(mark != EMPTY for row in board for mark in row):
+        yield Set(GAME, TIED, True)
 
 
 # --------- #
@@ -174,33 +182,10 @@ def style(text: str, *codes: str, color: bool) -> str:
     return "".join(codes) + text + Color.RESET
 
 
-def find_winning_cells(board: Board, n: int, player: str) -> set[Vec2]:
-    """Find a winning run so the renderer can celebrate it."""
-    height = len(board)
-    width = len(board[0])
-    axes = ((1, 0), (0, 1), (1, 1), (1, -1))
-
-    for y in range(height):
-        for x in range(width):
-            for dx, dy in axes:
-                cells = tuple((x + dx * step, y + dy * step) for step in range(n))
-                if all(
-                    0 <= cell_x < width
-                    and 0 <= cell_y < height
-                    and board[cell_y][cell_x] == player
-                    for cell_x, cell_y in cells
-                ):
-                    return set(cells)
-
-    return set()
-
-
 def format_board(world: World, players: tuple[str, ...], *, color: bool) -> str:
     board = world.get(GAME, BOARD)
     width, height = world.get(GAME, BOUNDS)
-    winner = world.get(GAME, WINNER)
-    win_length = world.get(GAME, WIN_LENGTH)
-    winning_cells = find_winning_cells(board, win_length, winner) if winner else set()
+    winning_cells = world.get(GAME, WINNING_CELLS)
     label_width = len(str(max(width, height)))
     cell_width = max(5, len(str(width)) + 2)
     margin = " " * (label_width + 3)
@@ -242,11 +227,6 @@ def format_board(world: World, players: tuple[str, ...], *, color: bool) -> str:
     return "\n".join(lines)
 
 
-def board_is_full(world: World) -> bool:
-    board = world.get(GAME, BOARD)
-    return all(mark != EMPTY for row in board for mark in row)
-
-
 def format_screen(
     world: World,
     players: tuple[str, ...],
@@ -269,7 +249,7 @@ def format_screen(
             + style(winner, Color.GREEN, Color.BOLD, color=color)
             + style(" wins the round!", Color.GREEN, color=color)
         )
-    elif board_is_full(world):
+    elif world.get(GAME, TIED):
         status = style(
             "◇  Draw — beautifully balanced.",
             Color.GOLD,
@@ -349,6 +329,33 @@ def clear_screen() -> None:
         print("\033[2J\033[H", end="")
 
 
+def create_world(width: int, height: int, win_length: int) -> World:
+    return World(
+        {
+            GAME: {
+                BOUNDS: (width, height),
+                BOARD: height * (width * (EMPTY,),),
+                WIN_LENGTH: win_length,
+                WINNER: "",
+                WINNING_CELLS: (),
+                TIED: False,
+            },
+        },
+    )
+
+
+def create_ruleset() -> Ruleset:
+    return Ruleset(
+        [
+            game_over,
+            inbounds,
+            occupied,
+            claim_position,
+            finish_game,
+        ],
+    )
+
+
 def main(
     width: int = 3,
     height: int = 3,
@@ -370,25 +377,8 @@ def main(
     players = PLAYER_SYMBOLS[:num_players]
     color = sys.stdout.isatty() and not no_color and "NO_COLOR" not in os.environ
 
-    world = World(
-        {
-            GAME: {
-                BOUNDS: (width, height),
-                BOARD: height * (width * (EMPTY,),),
-                WIN_LENGTH: win_length,
-                WINNER: "",
-            },
-        },
-    )
-    ruleset = Ruleset(
-        [
-            game_over,
-            inbounds,
-            occupied,
-            claim_position,
-            won,
-        ],
-    )
+    world = create_world(width, height, win_length)
+    ruleset = create_ruleset()
 
     turn = 1
     player = players[0]
@@ -409,7 +399,7 @@ def main(
         )
         print()
 
-        if world.get(GAME, WINNER) or board_is_full(world):
+        if world.get(GAME, WINNER) or world.get(GAME, TIED):
             return
 
         position = get_move(width, height, color=color)
@@ -443,6 +433,6 @@ if __name__ == "__main__":
     parser.add_argument("--win_length", type=int, default=3)
     parser.add_argument("--num_players", type=int, default=2)
     parser.add_argument("--trace", action="store_true", dest="show_trace")
-    parser.add_argument("--no-color", action="store_true")
+    parser.add_argument("--no_color", action="store_true")
     kwargs = vars(parser.parse_args())
     main(**kwargs)
