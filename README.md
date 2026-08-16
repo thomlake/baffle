@@ -1,6 +1,6 @@
 # Baffle
 
-> A rules engine for composable event-driven simulations
+> A transactional rules engine for composable event-driven simulations
 
 Baffle resolves events against mutable world state using small, ordered rules.
 It is intended for grid worlds, games, agent evaluations, and other simulations
