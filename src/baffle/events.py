@@ -5,27 +5,34 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, cast
 
+from baffle.errors import (
+    ComponentNotFoundError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+)
 from baffle.types import Component, ComponentDict
 from baffle.world import World
+
+
+@dataclass(frozen=True)
+class Rejection:
+    """The reason a rule or event rejected an event."""
+
+    reason: str
 
 
 @dataclass(frozen=True)
 class Event:
     """An occurrence that may be required or reacted to."""
 
-    def apply(self, world: World) -> None:
+    def apply(self, world: World) -> Rejection | None:
         """Apply this event's direct state transformation.
 
         Most higher-level events are signals whose behavior is expressed through
         required child events, so the default transformation is a no-op.
         """
 
-
-@dataclass(frozen=True)
-class Rejection:
-    """The reason a rule rejected an event."""
-
-    reason: str
+        return None
 
 
 @dataclass(frozen=True)
@@ -78,14 +85,14 @@ class Create(Event):
             (Response.REJECT, Response.IGNORE),
         )
 
-    def apply(self, world: World) -> None:
-        if (
-            self.entity in world
-            and self.on_existing_entity == Response.IGNORE
-        ):
-            return
+    def apply(self, world: World) -> Rejection | None:
+        try:
+            world.create(self.entity, self.components)
+        except EntityAlreadyExistsError as error:
+            if self.on_existing_entity == Response.REJECT:
+                return Rejection(error.reason)
 
-        world.create(self.entity, self.components)
+        return None
 
 
 @dataclass(frozen=True)
@@ -105,14 +112,14 @@ class Delete(Event):
             (Response.REJECT, Response.IGNORE),
         )
 
-    def apply(self, world: World) -> None:
-        if (
-            self.entity not in world
-            and self.on_missing_entity == Response.IGNORE
-        ):
-            return
+    def apply(self, world: World) -> Rejection | None:
+        try:
+            world.delete(self.entity)
+        except EntityNotFoundError as error:
+            if self.on_missing_entity == Response.REJECT:
+                return Rejection(error.reason)
 
-        world.delete(self.entity)
+        return None
 
 
 @dataclass(frozen=True)
@@ -134,14 +141,14 @@ class Set[T](Event):
             (Response.REJECT, Response.IGNORE),
         )
 
-    def apply(self, world: World) -> None:
-        if (
-            self.entity not in world
-            and self.on_missing_entity == Response.IGNORE
-        ):
-            return
+    def apply(self, world: World) -> Rejection | None:
+        try:
+            world.set(self.entity, self.component, self.value)
+        except EntityNotFoundError as error:
+            if self.on_missing_entity == Response.REJECT:
+                return Rejection(error.reason)
 
-        world.set(self.entity, self.component, self.value)
+        return None
 
 
 @dataclass(frozen=True)
@@ -171,20 +178,17 @@ class Unset(Event):
             (Response.REJECT, Response.IGNORE),
         )
 
-    def apply(self, world: World) -> None:
-        entity_exists = self.entity in world
+    def apply(self, world: World) -> Rejection | None:
+        try:
+            world.unset(self.entity, self.component)
+        except EntityNotFoundError as error:
+            if self.on_missing_entity == Response.REJECT:
+                return Rejection(error.reason)
+        except ComponentNotFoundError as error:
+            if self.on_missing_component == Response.REJECT:
+                return Rejection(error.reason)
 
-        if not entity_exists and self.on_missing_entity == Response.IGNORE:
-            return
-
-        if (
-            entity_exists
-            and not world.has(self.entity, self.component)
-            and self.on_missing_component == Response.IGNORE
-        ):
-            return
-
-        world.unset(self.entity, self.component)
+        return None
 
 
 @dataclass(frozen=True)
@@ -215,20 +219,22 @@ class Add[T](Event):
             (Response.REJECT, Response.INITIALIZE),
         )
 
-    def apply(self, world: World) -> None:
-        entity_exists = self.entity in world
+    def apply(self, world: World) -> Rejection | None:
+        try:
+            current = world.get(self.entity, self.component)
+        except EntityNotFoundError as error:
+            if self.on_missing_entity == Response.REJECT:
+                return Rejection(error.reason)
 
-        if not entity_exists and self.on_missing_entity == Response.IGNORE:
-            return
+            return None
+        except ComponentNotFoundError as error:
+            if self.on_missing_component == Response.REJECT:
+                return Rejection(error.reason)
 
-        if (
-            entity_exists
-            and not world.has(self.entity, self.component)
-            and self.on_missing_component == Response.INITIALIZE
-        ):
             world.set(self.entity, self.component, self.amount)
-            return
+            return None
 
-        current = world.get(self.entity, self.component)
         value = cast(T, operator.add(current, self.amount))  # type: ignore
         world.set(self.entity, self.component, value)
+
+        return None

@@ -6,14 +6,10 @@ import pytest
 from baffle import (
     Add,
     Component,
-    ComponentNotFoundError,
     Create,
     Delete,
-    EntityAlreadyExistsError,
-    EntityNotFoundError,
     Event,
     ReactRule,
-    RejectRule,
     Rejected,
     Rejection,
     RequireRule,
@@ -43,23 +39,23 @@ def require_attempt(world: World, event: Attempt) -> Iterable[Event]:
 
 
 @pytest.mark.parametrize(
-    ("state", "event", "error_type"),
+    ("state", "event", "reason"),
     [
         (
             {"player": {}},
             Create("player", on_existing_entity=Response.REJECT),
-            EntityAlreadyExistsError,
+            "entity 'player' already exists",
         ),
         (
             {},
             Delete("player", on_missing_entity=Response.REJECT),
-            EntityNotFoundError,
+            "missing entity 'player'",
         ),
-        ({}, Set("player", HEALTH, 3), EntityNotFoundError),
+        ({}, Set("player", HEALTH, 3), "missing entity 'player'"),
         (
             {},
             Unset("player", HEALTH, on_missing_entity=Response.REJECT),
-            EntityNotFoundError,
+            "missing entity 'player'",
         ),
         (
             {"player": {}},
@@ -68,9 +64,9 @@ def require_attempt(world: World, event: Attempt) -> Iterable[Event]:
                 HEALTH,
                 on_missing_component=Response.REJECT,
             ),
-            ComponentNotFoundError,
+            "entity 'player' missing component health",
         ),
-        ({}, Add("player", HEALTH, 1), EntityNotFoundError),
+        ({}, Add("player", HEALTH, 1), "missing entity 'player'"),
         (
             {"player": {}},
             Add(
@@ -79,21 +75,21 @@ def require_attempt(world: World, event: Attempt) -> Iterable[Event]:
                 1,
                 on_missing_component=Response.REJECT,
             ),
-            ComponentNotFoundError,
+            "entity 'player' missing component health",
         ),
     ],
 )
-def test_direct_apply_reject_response_fails_catastrophically(
+def test_direct_apply_returns_configured_rejection(
     state: dict[str, dict[Component[object], object]],
     event: Event,
-    error_type: type[Exception],
+    reason: str,
 ) -> None:
     world = World(state)
     before = world.snapshot()
 
-    with pytest.raises(error_type):
-        event.apply(world)
+    rejection = event.apply(world)
 
+    assert rejection == Rejection(reason)
     assert world.snapshot() == before
 
 
@@ -121,30 +117,26 @@ def test_ignore_response_is_noop(
 
 
 @pytest.mark.parametrize(
-    ("state", "event", "rule_name", "reason"),
+    ("state", "event", "reason"),
     [
         (
             {"player": {}},
             Create("player", on_existing_entity=Response.REJECT),
-            "baffle.validate_create",
             "entity 'player' already exists",
         ),
         (
             {},
             Delete("player", on_missing_entity=Response.REJECT),
-            "baffle.validate_delete",
             "missing entity 'player'",
         ),
         (
             {},
             Set("player", HEALTH, 3),
-            "baffle.validate_set",
             "missing entity 'player'",
         ),
         (
             {},
             Unset("player", HEALTH, on_missing_entity=Response.REJECT),
-            "baffle.validate_unset",
             "missing entity 'player'",
         ),
         (
@@ -154,13 +146,11 @@ def test_ignore_response_is_noop(
                 HEALTH,
                 on_missing_component=Response.REJECT,
             ),
-            "baffle.validate_unset",
             "entity 'player' missing component health",
         ),
         (
             {},
             Add("player", HEALTH, 1),
-            "baffle.validate_add",
             "missing entity 'player'",
         ),
         (
@@ -171,15 +161,13 @@ def test_ignore_response_is_noop(
                 1,
                 on_missing_component=Response.REJECT,
             ),
-            "baffle.validate_add",
             "entity 'player' missing component health",
         ),
     ],
 )
-def test_core_rule_converts_reject_response_to_rejection(
+def test_resolver_records_intrinsic_mutation_rejection(
     state: dict[str, dict[Component[object], object]],
     event: Event,
-    rule_name: str,
     reason: str,
 ) -> None:
     world = World(state)
@@ -190,8 +178,7 @@ def test_core_rule_converts_reject_response_to_rejection(
 
     assert resolution.rejected
     assert resolution.rejection == Rejection(reason)
-    assert resolution.rejected_by is not None
-    assert resolution.rejected_by.name == rule_name
+    assert resolution.rejected_by is None
     assert world.snapshot() == before
 
 
@@ -207,6 +194,34 @@ def test_rejected_primitive_aborts_requiring_parent() -> None:
     assert resolution.rejected_resolution is not None
     assert resolution.rejected_resolution.event == event
     assert world.snapshot() == {}
+
+
+def test_aborted_parent_emits_rejected_child_observation() -> None:
+    observed: list[Rejected] = []
+
+    def observe_rejected(world: World, event: Rejected) -> Iterable[Event]:
+        observed.append(event)
+        return ()
+
+    child = Set("missing", HEALTH, 3)
+    parent = Attempt(child)
+    ruleset = Ruleset(
+        [
+            RequireRule("require_attempt", Attempt, require_attempt),
+            ReactRule("observe_rejected", Rejected, observe_rejected),
+        ]
+    )
+
+    trace = submit(World({}), parent, ruleset)
+
+    assert trace.root.aborted
+    assert observed == [
+        Rejected(
+            root=parent,
+            event=child,
+            rejection=Rejection("missing entity 'missing'"),
+        )
+    ]
 
 
 def test_set_creates_missing_component() -> None:
@@ -369,48 +384,25 @@ def test_response_fields_appear_in_event_representation() -> None:
     assert repr(ignored) != repr(rejected)
 
 
-def test_core_rules_are_visible_and_idempotent() -> None:
-    core_names = (
-        "baffle.validate_create",
-        "baffle.validate_delete",
-        "baffle.validate_set",
-        "baffle.validate_unset",
-        "baffle.validate_add",
+def test_requirement_can_establish_mutation_precondition() -> None:
+    def create_missing_entity(
+        world: World,
+        event: Set[int],
+    ) -> Iterable[Event]:
+        if event.entity not in world:
+            yield Create(event.entity)
+
+    rule = RequireRule("create_missing_entity", Set, create_missing_entity)
+    world = World({})
+
+    resolution = resolve(
+        world,
+        Set("player", HEALTH, 3),
+        [rule],
     )
 
-    ruleset = Ruleset()
-    rebuilt = Ruleset(ruleset.rules)
-
-    assert tuple(rule.name for rule in ruleset) == core_names
-    assert len(ruleset) == len(core_names)
-    assert rebuilt.rules == ruleset.rules
-
-
-def test_core_rule_names_are_reserved() -> None:
-    def allow_set(world: World, event: Set[int]) -> Rejection | None:
-        return None
-
-    rule = RejectRule("baffle.validate_set", Set, allow_set)
-
-    with pytest.raises(ValueError, match="Reserved core rule name"):
-        Ruleset([rule])
-
-
-def test_application_rule_can_be_ordered_before_core_rule() -> None:
-    def allow_set(world: World, event: Set[int]) -> Rejection | None:
-        return None
-
-    rule = RejectRule(
-        "application.validate_set",
-        Set,
-        allow_set,
-        before=("baffle.validate_set",),
-    )
-
-    ruleset = Ruleset([rule])
-    names = tuple(item.name for item in ruleset.before_rules)
-
-    assert names.index(rule.name) < names.index("baffle.validate_set")
+    assert resolution.accepted
+    assert world.get("player", HEALTH) == 3
 
 
 def test_rejected_primitive_emits_synthetic_rejected_event() -> None:

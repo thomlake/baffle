@@ -106,7 +106,7 @@ def test_get_raises_for_missing_component() -> None:
 
     assert raised.value.entity == "player"
     assert raised.value.component == HEALTH
-    assert str(raised.value) == "Entity 'player' missing component health"
+    assert str(raised.value) == "entity 'player' missing component health"
 
 
 def test_get_raises_for_missing_entity() -> None:
@@ -116,7 +116,7 @@ def test_get_raises_for_missing_entity() -> None:
         world.get("player", HEALTH)
 
     assert raised.value.entity == "player"
-    assert str(raised.value) == "Entity not found: 'player'"
+    assert str(raised.value) == "missing entity 'player'"
 
 
 def test_get_returns_default_for_missing_component() -> None:
@@ -163,7 +163,7 @@ def test_create_rejects_existing_entity() -> None:
         world.create("player", {HEALTH: 3})
 
     assert raised.value.entity == "player"
-    assert str(raised.value) == "Entity already exists: 'player'"
+    assert str(raised.value) == "entity 'player' already exists"
 
 
 def test_delete_removes_entity() -> None:

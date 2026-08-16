@@ -84,11 +84,11 @@ class Resolution:
 
     @property
     def rejected_resolution(self) -> "Resolution | None":
-        """The resolution a rule directly rejected, or None if accepted.
+        """The directly rejected resolution, or None if accepted.
 
         Returns `self` when this resolution is the rejected one, so callers
         read `rejection` and `rejected_by` the same way whether a rule
-        rejected this event or one of its requirements.
+        or the event itself rejected this event or one of its requirements.
 
         Requirements are ordered and short-circuiting, so an unsuccessful
         resolution has exactly one unsuccessful requirement to follow.
@@ -212,7 +212,21 @@ class Resolver:
                     f"Unknown before rule: {type(rule).__name__}"
                 )
 
-        event.apply(world)
+        rejection = event.apply(world)
+
+        if rejection is not None:
+            if not isinstance(rejection, Rejection):
+                raise TypeError(
+                    f"{type(event).__name__}.apply must return Rejection "
+                    f"or None, got {type(rejection).__name__}"
+                )
+
+            return Resolution(
+                event=event,
+                status=ResolutionStatus.REJECTED,
+                requirements=tuple(requirements),
+                rejection=rejection,
+            )
 
         return Resolution(
             event=event,

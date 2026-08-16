@@ -42,12 +42,13 @@ do.
 A useful test is: **should rejection of the new event undo the event that caused
 it?** If yes, use `require`. If no, use `react`.
 
-Rejection is an expected, modeled outcome returned by a reject rule. Failure is
-catastrophic: if a require or reject rule or `Event.apply` raises while a root is
-being resolved, that root's working state is discarded and the exception
-propagates. Failure does not produce a `REJECTED` or `ABORTED` resolution or a
-synthetic `Rejected` event. A react rule runs after its source commits, so an
-exception from its callback cannot roll back that source.
+Rejection is an expected, modeled outcome returned by a reject rule or an
+event's intrinsic mutation. Failure is catastrophic: if a rule or `Event.apply`
+raises while a root is being resolved, that root's working state is discarded
+and the exception propagates. Failure does not produce a `REJECTED` or
+`ABORTED` resolution or a synthetic `Rejected` event. A react rule runs after
+its source commits, so an exception from its callback cannot roll back that
+source.
 
 ## Quickstart
 
@@ -223,14 +224,15 @@ events:
 - `Unset(entity, component)`
 
 A custom event may override `apply` when it has one intrinsic state
-transformation. Treat `apply` as the mutation boundary: rules should normally
-inspect the world and emit events rather than mutate the world directly.
+transformation. It returns a `Rejection` when an expected condition prevents
+the transformation and `None` otherwise. Treat `apply` as the mutation
+boundary: rules should normally inspect the world and emit events rather than
+mutate the world directly.
 
 ### Mutation responses
 
 Mutation events expose keyword-only responses for state conflicts. Responses
-keep simple storage behavior local to the event while rejection remains the job
-of a rule:
+keep simple storage behavior and its expected outcomes local to the event:
 
 ```python
 from baffle import (
@@ -262,14 +264,13 @@ Add(
 Response fields are typed as `Response`. Each event validates that the selected
 value is meaningful for that particular field.
 
-When the built-in validators from a `Ruleset` are present, responses have these
-general meanings:
+Responses have these general meanings:
 
-| Response | Compiled-ruleset behavior | Direct `apply` behavior |
+| Response | Event outcome | Resolution outcome |
 | --- | --- | --- |
-| `REJECT` | a built-in rule returns a `Rejection` | raises the corresponding `WorldError` |
-| `IGNORE` | the event is accepted without changing state | returns without changing state |
-| `INITIALIZE` | initializes the missing component | initializes the component |
+| `REJECT` | returns a `Rejection` without changing state | `REJECTED` |
+| `IGNORE` | returns `None` without changing state | `ACCEPTED` |
+| `INITIALIZE` | initializes the missing component and returns `None` | `ACCEPTED` |
 
 Each event exposes only the responses that make sense for its operation:
 
@@ -297,23 +298,13 @@ Response fields appear in the default event representation so logs and traces
 distinguish events with different behavior. An accepted ignored mutation is not
 otherwise labeled as a no-op in `format_trace`.
 
-Built-in validators are ordinary named rules:
-
-- `baffle.validate_create`
-- `baffle.validate_delete`
-- `baffle.validate_set`
-- `baffle.validate_unset`
-- `baffle.validate_add`
-
-These names are reserved. Every ruleset includes the validators automatically,
-exposes them through `rules` and iteration, and runs them before unconstrained
-application rules. Application rules may declare `before` or `after`
-constraints against their names.
-
 World operations raise structured `EntityNotFoundError`,
 `EntityAlreadyExistsError`, or `ComponentNotFoundError` exceptions for
 catastrophic state failures. All three inherit from `WorldError` and carry the
-entity—and, where applicable, component—that caused the failure.
+entity—and, where applicable, component—that caused the failure. Built-in
+mutation events catch only the specific state conflicts described by their
+response fields. Other world errors and exceptions remain failures and
+propagate.
 
 ## Rules and execution order
 
@@ -408,8 +399,8 @@ def record_rejected_move(
 `Rejected` contains:
 
 - `root`: the root event whose transaction was rejected;
-- `event`: the descendant event directly rejected by a rule;
-- `rejection`: the reason returned by that rule.
+- `event`: the descendant event directly rejected by a rule or its mutation;
+- `rejection`: the expected reason returned by the rule or event.
 
 Reaction roots are independent transactions. Their rejection does not undo the
 transaction they reacted to. If a reaction callback or emitted reaction root
@@ -425,7 +416,7 @@ and every root created by reactions. Each resolution has one of three statuses:
 | Status | Meaning |
 | --- | --- |
 | `ACCEPTED` | all requirements were accepted and the event was applied |
-| `REJECTED` | a reject rule directly rejected this event |
+| `REJECTED` | a reject rule or the event's intrinsic mutation directly rejected it |
 | `ABORTED` | a required descendant was rejected or aborted |
 
 The most common inspection points are:

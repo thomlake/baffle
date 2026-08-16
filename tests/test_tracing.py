@@ -167,6 +167,19 @@ def test_format_trace_includes_rejection_provenance() -> None:
     )
 
 
+def test_format_trace_identifies_intrinsic_event_rejection() -> None:
+    event = Set("missing", POSITION, 1)
+    trace = submit(World({}), event, Ruleset())
+
+    assert format_trace(trace) == "\n".join(
+        [
+            "[0] REJECTED Set(entity='missing', component=position, value=1, "
+            "on_missing_entity=<Response.REJECT: 'reject'>)",
+            "  reject event: missing entity 'missing'",
+        ]
+    )
+
+
 def test_format_trace_accepts_object_formatter() -> None:
     def format_object(value: object) -> str:
         if isinstance(value, Event):

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import pytest
 
 from baffle.errors import EntityNotFoundError
-from baffle.events import Event, Rejection, Response, Set
+from baffle.events import Event, Rejection, Set
 from baffle.resolution import (
     ExecutionLimits,
     Requirement,
@@ -402,29 +402,45 @@ def test_rules_match_event_subclasses() -> None:
 
 
 def test_apply_exception_propagates_without_committing() -> None:
+    @dataclass(frozen=True)
+    class InvalidMutation(Event):
+        def apply(self, world: World) -> Rejection | None:
+            world.set("missing", HEALTH, 3)
+            return None
+
     world = World({})
 
-    with pytest.raises(EntityNotFoundError, match="Entity not found: 'missing'"):
+    with pytest.raises(EntityNotFoundError, match="missing entity 'missing'"):
         resolve(
             world,
-            Set("missing", HEALTH, 3),
+            InvalidMutation(),
         )
 
     assert world.snapshot() == {}
 
 
-def test_resolver_executes_only_the_rules_it_receives() -> None:
+def test_apply_rejects_invalid_outcome_type() -> None:
+    @dataclass(frozen=True)
+    class InvalidOutcome(Event):
+        def apply(self, world: World) -> Rejection | None:
+            return "invalid"  # type: ignore[return-value]
+
+    with pytest.raises(
+        TypeError,
+        match="InvalidOutcome.apply must return Rejection or None, got str",
+    ):
+        resolve(World({}), InvalidOutcome())
+
+
+def test_resolver_records_intrinsic_rejection_without_rules() -> None:
     world = World({})
-    event = Set(
-        "missing",
-        HEALTH,
-        3,
-        on_missing_entity=Response.REJECT,
-    )
+    event = Set("missing", HEALTH, 3)
 
-    with pytest.raises(EntityNotFoundError):
-        Resolver().resolve(world, event)
+    resolution = Resolver().resolve(world, event)
 
+    assert resolution.rejected
+    assert resolution.rejection == Rejection("missing entity 'missing'")
+    assert resolution.rejected_by is None
     assert world.snapshot() == {}
 
 

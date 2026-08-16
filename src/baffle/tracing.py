@@ -125,13 +125,18 @@ def format_trace(
             rejection = visit.resolution.rejection
             rejected_by = visit.resolution.rejected_by
 
-            if rejection is None or rejected_by is None:
-                raise ValueError("Rejected resolution is missing its provenance")
+            if rejection is None:
+                raise ValueError("Rejected resolution is missing its rejection")
+
+            if rejected_by is None:
+                source = "event"
+            else:
+                source = rejected_by.name
 
             lines.append(
                 indentation
                 + "  "
-                + f"reject {rejected_by.name}: "
+                + f"reject {source}: "
                 + format_object(rejection.reason)
             )
 
