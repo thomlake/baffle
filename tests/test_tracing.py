@@ -142,9 +142,10 @@ def test_format_trace_formats_comprehensive_causal_tree() -> None:
     assert format_trace(_accepted_trace()) == "\n".join(
         [
             "[0] ACCEPTED Step(entity='player')",
-            "  require require_move -> [0:0] ACCEPTED Move(entity='player')",
-            "    require require_position -> [0:0.0] ACCEPTED "
-            "Set(entity='player', component=position, value=1)",
+                "  require require_move -> [0:0] ACCEPTED Move(entity='player')",
+                "    require require_position -> [0:0.0] ACCEPTED "
+                "Set(entity='player', component=position, value=1, "
+                "on_missing_entity=<Response.REJECT: 'reject'>)",
             "    react mark_move on Move(entity='player') -> [1] ACCEPTED "
             "Marker(name='move')",
             "  react mark_step on Step(entity='player') -> [2] ACCEPTED "

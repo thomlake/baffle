@@ -3,13 +3,15 @@ from dataclasses import dataclass
 
 import pytest
 
-from baffle.events import Event, Rejection, Set
+from baffle.errors import EntityNotFoundError
+from baffle.events import Event, Rejection, Response, Set
 from baffle.resolution import (
     ExecutionLimits,
     Requirement,
     Resolution,
     ResolutionLimitError,
     ResolutionStatus,
+    Resolver,
     resolve,
 )
 from baffle.rules import ReactRule, RejectRule, RequireRule
@@ -402,11 +404,26 @@ def test_rules_match_event_subclasses() -> None:
 def test_apply_exception_propagates_without_committing() -> None:
     world = World({})
 
-    with pytest.raises(KeyError):
+    with pytest.raises(EntityNotFoundError, match="Entity not found: 'missing'"):
         resolve(
             world,
             Set("missing", HEALTH, 3),
         )
+
+    assert world.snapshot() == {}
+
+
+def test_resolver_executes_only_the_rules_it_receives() -> None:
+    world = World({})
+    event = Set(
+        "missing",
+        HEALTH,
+        3,
+        on_missing_entity=Response.REJECT,
+    )
+
+    with pytest.raises(EntityNotFoundError):
+        Resolver().resolve(world, event)
 
     assert world.snapshot() == {}
 

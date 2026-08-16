@@ -1,13 +1,21 @@
 """A rules engine for composable event-driven simulations."""
 
 from baffle.events import (
+    Add,
     Create,
     Delete,
     Event,
     Rejected,
     Rejection,
+    Response,
     Set,
     Unset,
+)
+from baffle.errors import (
+    ComponentNotFoundError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+    WorldError,
 )
 from baffle.resolution import (
     ExecutionLimits,
@@ -41,9 +49,13 @@ from baffle.world import World
 
 
 __all__ = [
+    "Add",
     "Component",
+    "ComponentNotFoundError",
     "Create",
     "Delete",
+    "EntityAlreadyExistsError",
+    "EntityNotFoundError",
     "Event",
     "ExecutionLimits",
     "ReactRule",
@@ -57,6 +69,7 @@ __all__ = [
     "ResolutionLimitError",
     "ResolutionRef",
     "ResolutionStatus",
+    "Response",
     "Rule",
     "Ruleset",
     "Set",
@@ -67,6 +80,7 @@ __all__ = [
     "TraceVisit",
     "Unset",
     "World",
+    "WorldError",
     "format_trace",
     "react",
     "reject",

@@ -35,12 +35,19 @@ do.
 
 | Rule | Use it when | Transaction behavior |
 | --- | --- | --- |
-| `require` | another event must succeed first | failure aborts and rolls back the root event |
+| `require` | another event must be accepted first | rejection aborts and rolls back the root event |
 | `reject` | an attempted transition is invalid | rejection rolls back the root event |
 | `react` | something should happen after the result is final | emitted events run as new root transactions |
 
-A useful test is: **should failure of the new event undo the event that caused
+A useful test is: **should rejection of the new event undo the event that caused
 it?** If yes, use `require`. If no, use `react`.
+
+Rejection is an expected, modeled outcome returned by a reject rule. Failure is
+catastrophic: if a require or reject rule or `Event.apply` raises while a root is
+being resolved, that root's working state is discarded and the exception
+propagates. Failure does not produce a `REJECTED` or `ABORTED` resolution or a
+synthetic `Rejected` event. A react rule runs after its source commits, so an
+exception from its callback cannot roll back that source.
 
 ## Quickstart
 
@@ -118,7 +125,7 @@ assert world.get("player", POSITION) == (0, 1)
 print(format_trace(rejected))
 ```
 
-The failed submission produces this causal trace:
+This submission produces the following causal trace:
 
 ```text
 [0] ABORTED Move(entity='player', destination=(1, 0))
@@ -206,9 +213,10 @@ class Damage(Event):
 ```
 
 Most domain events are signals whose behavior is supplied by rules. The base
-`Event.apply` therefore does nothing. Baffle includes four state-changing
+`Event.apply` therefore does nothing. Baffle includes five state-changing
 events:
 
+- `Add(entity, component, amount)`
 - `Create(entity, components)`
 - `Delete(entity)`
 - `Set(entity, component, value)`
@@ -217,6 +225,95 @@ events:
 A custom event may override `apply` when it has one intrinsic state
 transformation. Treat `apply` as the mutation boundary: rules should normally
 inspect the world and emit events rather than mutate the world directly.
+
+### Mutation responses
+
+Mutation events expose keyword-only responses for state conflicts. Responses
+keep simple storage behavior local to the event while rejection remains the job
+of a rule:
+
+```python
+from baffle import (
+    Add,
+    Delete,
+    Response,
+    Set,
+)
+
+
+Delete(
+    "temporary-effect",
+    on_missing_entity=Response.IGNORE,
+)
+Set(
+    "player",
+    HEALTH,
+    10,
+    on_missing_entity=Response.REJECT,
+)
+Add(
+    "player",
+    HEALTH,
+    1,
+    on_missing_component=Response.INITIALIZE,
+)
+```
+
+Response fields are typed as `Response`. Each event validates that the selected
+value is meaningful for that particular field.
+
+When the built-in validators from a `Ruleset` are present, responses have these
+general meanings:
+
+| Response | Compiled-ruleset behavior | Direct `apply` behavior |
+| --- | --- | --- |
+| `REJECT` | a built-in rule returns a `Rejection` | raises the corresponding `WorldError` |
+| `IGNORE` | the event is accepted without changing state | returns without changing state |
+| `INITIALIZE` | initializes the missing component | initializes the component |
+
+Each event exposes only the responses that make sense for its operation:
+
+| Event condition | Field | Valid responses | Default |
+| --- | --- | --- | --- |
+| `Create` finds its entity | `on_existing_entity` | `REJECT`, `IGNORE` | `IGNORE` |
+| `Delete` cannot find its entity | `on_missing_entity` | `REJECT`, `IGNORE` | `IGNORE` |
+| `Set` cannot find its entity | `on_missing_entity` | `REJECT`, `IGNORE` | `REJECT` |
+| `Unset` cannot find its entity | `on_missing_entity` | `REJECT`, `IGNORE` | `IGNORE` |
+| `Unset` cannot find its component | `on_missing_component` | `REJECT`, `IGNORE` | `IGNORE` |
+| `Add` cannot find its entity | `on_missing_entity` | `REJECT`, `IGNORE` | `REJECT` |
+| `Add` cannot find its component | `on_missing_component` | `REJECT`, `INITIALIZE` | `INITIALIZE` |
+
+The defaults ignore conditions where the requested postcondition already holds,
+such as deleting an absent entity. Missing entities reject `Set` and `Add`
+because ignoring them would silently discard a requested write. An ignored
+event is still accepted, so normal react rules observe it.
+
+`Set` always creates a missing component. `Add` initializes a missing component
+directly to its first amount; otherwise it applies Python's `+` operator to the
+current value and amount. This works for any compatible component type without
+assuming a universal additive identity such as zero.
+
+Response fields appear in the default event representation so logs and traces
+distinguish events with different behavior. An accepted ignored mutation is not
+otherwise labeled as a no-op in `format_trace`.
+
+Built-in validators are ordinary named rules:
+
+- `baffle.validate_create`
+- `baffle.validate_delete`
+- `baffle.validate_set`
+- `baffle.validate_unset`
+- `baffle.validate_add`
+
+These names are reserved. Every ruleset includes the validators automatically,
+exposes them through `rules` and iteration, and runs them before unconstrained
+application rules. Application rules may declare `before` or `after`
+constraints against their names.
+
+World operations raise structured `EntityNotFoundError`,
+`EntityAlreadyExistsError`, or `ComponentNotFoundError` exceptions for
+catastrophic state failures. All three inherit from `WorldError` and carry the
+entity—and, where applicable, component—that caused the failure.
 
 ## Rules and execution order
 
@@ -248,17 +345,18 @@ event, matching rules execute in that compiled order:
 1. A `require` callback is fully evaluated against one stable world state.
 2. Its emitted events resolve sequentially and immediately.
 3. Later rules observe changes made by accepted required events.
-4. A failed required event aborts the parent and stops further processing.
+4. A rejected or aborted required event aborts the parent and stops processing.
 5. A `reject` result stops processing and rejects the event.
-6. Once every before rule succeeds, the event's `apply` method runs.
+6. Once every before rule allows the event, its `apply` method runs.
 
 The whole root event is resolved against a working copy of the world. That copy
 replaces the real world only if the root is accepted.
 
 ### Declaring order
 
-Unconstrained rules retain their order in `Ruleset(...)`. Use `before` and
-`after` only when one rule genuinely depends on another:
+Unconstrained application rules retain their order in `Ruleset(...)`, after the
+built-in validation rules. Use `before` and `after` only when one rule genuinely
+depends on another:
 
 ```python
 @reject(before=("update_position",))
@@ -285,31 +383,39 @@ execution order: required children before their parents. Every event emitted by
 a reaction is queued as a new root transaction. Queued roots run FIFO until the
 submission reaches quiescence.
 
-If a root fails, its changes are rolled back and normal reactions do not observe
-its attempted events. Instead, Baffle exposes one synthetic `Rejected` event:
+All reaction callbacks for one resolved root observe the same final, committed
+world. Their emitted events are fully collected before any resulting root is
+executed. Reaction-rule ordering therefore controls callback and queue order; it
+does not let a later reaction observe state produced by an earlier reaction.
+
+If a root is rejected, its changes are rolled back and normal reactions do not
+observe its attempted events. Instead, Baffle exposes one synthetic `Rejected`
+event:
 
 ```python
 from baffle import Rejected, react
 
 
 @react
-def record_failed_move(
+def record_rejected_move(
     world: World,
     event: Rejected,
 ) -> Iterable[Event]:
     if isinstance(event.root, Move):
-        yield RecordFailedMove(event.root.entity, event.rejection.reason)
+        yield RecordRejectedMove(event.root.entity, event.rejection.reason)
 ```
 
 `Rejected` contains:
 
-- `root`: the root event whose transaction failed;
+- `root`: the root event whose transaction was rejected;
 - `event`: the descendant event directly rejected by a rule;
 - `rejection`: the reason returned by that rule.
 
-Reaction roots are independent transactions. Their failure does not undo the
-transaction they reacted to, and roots already committed earlier in the same
-submission remain committed.
+Reaction roots are independent transactions. Their rejection does not undo the
+transaction they reacted to. If a reaction callback or emitted reaction root
+fails catastrophically, its exception propagates, but the source and roots
+committed earlier in the same submission remain committed. A failing emitted
+root does not commit its own working state.
 
 ## Results and tracing
 
@@ -318,9 +424,9 @@ and every root created by reactions. Each resolution has one of three statuses:
 
 | Status | Meaning |
 | --- | --- |
-| `ACCEPTED` | all requirements succeeded and the event was applied |
+| `ACCEPTED` | all requirements were accepted and the event was applied |
 | `REJECTED` | a reject rule directly rejected this event |
-| `ABORTED` | a required descendant failed |
+| `ABORTED` | a required descendant was rejected or aborted |
 
 The most common inspection points are:
 
@@ -397,7 +503,9 @@ reaction roots.
 
 Most applications should use `submit`. The lower-level
 `resolve(world, event, rules)` function executes one atomic root with require
-and reject rules only; it neither runs reactions nor builds a submission trace.
+and reject rules only; it neither adds built-in rules, runs reactions, nor builds
+a submission trace. Pass `ruleset.before_rules` when resolving with a compiled
+ruleset. Supplying a react rule is a programming error.
 
 ## Scope
 
@@ -405,6 +513,7 @@ Baffle currently provides:
 
 - immutable event values;
 - typed, name-based component keys and entity-component world state;
+- configurable primitive mutation responses and atomic addition;
 - ordered require, reject, and react rules;
 - atomic root resolution and post-resolution reactions;
 - rejection provenance and causal traces;

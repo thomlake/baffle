@@ -6,7 +6,17 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol, cast, get_type_hints, overload
 
-from baffle.events import Event, Rejected, Rejection
+from baffle.events import (
+    Add,
+    Create,
+    Delete,
+    Event,
+    Rejected,
+    Rejection,
+    Response,
+    Set,
+    Unset,
+)
 from baffle.world import World
 
 
@@ -252,6 +262,98 @@ def _event_type(run: Callable[..., object]) -> type[Event]:
     return event_type
 
 
+def _validate_create(world: World, event: Create) -> Rejection | None:
+    if (
+        event.on_existing_entity == Response.REJECT
+        and event.entity in world
+    ):
+        return Rejection(f"entity {event.entity!r} already exists")
+
+    return None
+
+
+def _validate_delete(world: World, event: Delete) -> Rejection | None:
+    if (
+        event.on_missing_entity == Response.REJECT
+        and event.entity not in world
+    ):
+        return Rejection(f"missing entity {event.entity!r}")
+
+    return None
+
+
+def _validate_set(world: World, event: Set[Any]) -> Rejection | None:
+    if (
+        event.on_missing_entity == Response.REJECT
+        and event.entity not in world
+    ):
+        return Rejection(f"missing entity {event.entity!r}")
+
+    return None
+
+
+def _validate_unset(world: World, event: Unset) -> Rejection | None:
+    entity_exists = event.entity in world
+
+    if not entity_exists and event.on_missing_entity == Response.REJECT:
+        return Rejection(f"missing entity {event.entity!r}")
+
+    if (
+        entity_exists
+        and event.on_missing_component == Response.REJECT
+        and not world.has(event.entity, event.component)
+    ):
+        return Rejection(
+            f"entity {event.entity!r} missing component "
+            f"{event.component!r}"
+        )
+
+    return None
+
+
+def _validate_add(world: World, event: Add[Any]) -> Rejection | None:
+    entity_exists = event.entity in world
+
+    if not entity_exists and event.on_missing_entity == Response.REJECT:
+        return Rejection(f"missing entity {event.entity!r}")
+
+    if (
+        entity_exists
+        and event.on_missing_component == Response.REJECT
+        and not world.has(event.entity, event.component)
+    ):
+        return Rejection(
+            f"entity {event.entity!r} missing component "
+            f"{event.component!r}"
+        )
+
+    return None
+
+
+_CORE_RULES: tuple[RejectRule[Any], ...] = (
+    RejectRule("baffle.validate_create", Create, _validate_create),
+    RejectRule("baffle.validate_delete", Delete, _validate_delete),
+    RejectRule("baffle.validate_set", Set, _validate_set),
+    RejectRule("baffle.validate_unset", Unset, _validate_unset),
+    RejectRule("baffle.validate_add", Add, _validate_add),
+)
+_CORE_RULES_BY_NAME = {rule.name: rule for rule in _CORE_RULES}
+
+
+def _include_core_rules(rules: Iterable[AnyRule]) -> tuple[AnyRule, ...]:
+    """Prepend core rules once and protect their reserved names."""
+    application_rules: list[AnyRule] = []
+
+    for rule in rules:
+        core_rule = _CORE_RULES_BY_NAME.get(rule.name)
+        if core_rule is None:
+            application_rules.append(rule)
+        elif rule is not core_rule:
+            raise ValueError(f"Reserved core rule name: {rule.name!r}")
+
+    return (*_CORE_RULES, *application_rules)
+
+
 @dataclass(frozen=True, init=False)
 class Ruleset:
     """An immutable, validated collection of ordered rules."""
@@ -267,6 +369,7 @@ class Ruleset:
             if not isinstance(rule, (RequireRule, RejectRule, ReactRule)):
                 raise TypeError(f"Unknown rule type: {type(rule).__name__}")
 
+        rules = _include_core_rules(rules)
         _validate_unique_names(rules)
 
         before_rules: list[BeforeRule] = []

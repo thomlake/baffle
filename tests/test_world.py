@@ -2,6 +2,12 @@ from typing import assert_type
 
 import pytest
 
+from baffle.errors import (
+    ComponentNotFoundError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+    WorldError,
+)
 from baffle.types import Component
 from baffle.world import World
 
@@ -95,15 +101,22 @@ def test_get_returns_component() -> None:
 def test_get_raises_for_missing_component() -> None:
     world = World({"player": {}})
 
-    with pytest.raises(KeyError):
+    with pytest.raises(ComponentNotFoundError) as raised:
         world.get("player", HEALTH)
+
+    assert raised.value.entity == "player"
+    assert raised.value.component == HEALTH
+    assert str(raised.value) == "Entity 'player' missing component health"
 
 
 def test_get_raises_for_missing_entity() -> None:
     world = World({})
 
-    with pytest.raises(KeyError):
+    with pytest.raises(EntityNotFoundError) as raised:
         world.get("player", HEALTH)
+
+    assert raised.value.entity == "player"
+    assert str(raised.value) == "Entity not found: 'player'"
 
 
 def test_get_returns_default_for_missing_component() -> None:
@@ -146,8 +159,11 @@ def test_create_copies_components() -> None:
 def test_create_rejects_existing_entity() -> None:
     world = World({"player": {}})
 
-    with pytest.raises(ValueError, match="Entity already exists: player"):
+    with pytest.raises(EntityAlreadyExistsError) as raised:
         world.create("player", {HEALTH: 3})
+
+    assert raised.value.entity == "player"
+    assert str(raised.value) == "Entity already exists: 'player'"
 
 
 def test_delete_removes_entity() -> None:
@@ -155,14 +171,14 @@ def test_delete_removes_entity() -> None:
 
     world.delete("player")
 
-    with pytest.raises(KeyError):
+    with pytest.raises(EntityNotFoundError):
         world.get("player", HEALTH)
 
 
 def test_delete_rejects_missing_entity() -> None:
     world = World({})
 
-    with pytest.raises(KeyError):
+    with pytest.raises(EntityNotFoundError):
         world.delete("player")
 
 
@@ -185,7 +201,7 @@ def test_set_creates_component() -> None:
 def test_set_rejects_missing_entity() -> None:
     world = World({})
 
-    with pytest.raises(KeyError):
+    with pytest.raises(EntityNotFoundError):
         world.set("player", HEALTH, 3)
 
 
@@ -196,6 +212,30 @@ def test_unset_removes_component() -> None:
 
     assert not world.has("player", SOLID)
     assert world.get("player", HEALTH) == 3
+
+
+def test_unset_reports_missing_entity() -> None:
+    world = World({})
+
+    with pytest.raises(EntityNotFoundError):
+        world.unset("player", HEALTH)
+
+
+def test_unset_reports_missing_component() -> None:
+    world = World({"player": {}})
+
+    with pytest.raises(ComponentNotFoundError):
+        world.unset("player", HEALTH)
+
+
+def test_world_errors_share_a_base_type() -> None:
+    errors = (
+        EntityNotFoundError("player"),
+        EntityAlreadyExistsError("player"),
+        ComponentNotFoundError("player", HEALTH),
+    )
+
+    assert all(isinstance(error, WorldError) for error in errors)
 
 
 def test_contains_reports_entity_presence() -> None:

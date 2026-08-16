@@ -341,8 +341,15 @@ def test_ruleset_sorts_before_rules_and_react_rules_independently() -> None:
 
     ruleset = Ruleset([second, third, first, fourth])
 
-    assert ruleset.rules == (second, third, first, fourth)
-    assert ruleset.before_rules == (first, second)
+    assert tuple(rule.name for rule in ruleset.rules[:5]) == (
+        "baffle.validate_create",
+        "baffle.validate_delete",
+        "baffle.validate_set",
+        "baffle.validate_unset",
+        "baffle.validate_add",
+    )
+    assert ruleset.rules[5:] == (second, third, first, fourth)
+    assert ruleset.before_rules[5:] == (first, second)
     assert ruleset.react_rules == (fourth, third)
 
 
@@ -352,7 +359,7 @@ def test_ruleset_preserves_unconstrained_registration_order() -> None:
 
     ruleset = Ruleset([second, first])
 
-    assert ruleset.before_rules == (second, first)
+    assert ruleset.before_rules[5:] == (second, first)
 
 
 def test_ruleset_rejects_duplicate_names() -> None:

@@ -4,10 +4,12 @@ from enum import Enum, StrEnum
 import readchar
 
 from baffle import (
+    Add,
     Component,
     Delete,
     Event,
     Rejection,
+    Response,
     Ruleset,
     Set,
     World,
@@ -245,8 +247,11 @@ def execute_collect(world: World, event: Collect):
         and (collectable := world.get(event.collectable, COLLECTABLE, default=None))
     ):
         component, amount = collectable
-        current = world.get(event.collector, component, default=0)
-        yield Set(entity=event.collector, component=component, value=current + amount)
+        yield Add(
+            entity=event.collector,
+            component=component,
+            amount=amount,
+        )
         yield Delete(entity=event.collectable)
 
 
@@ -271,8 +276,10 @@ def execute_press_switch(world: World, event: PressSwitch):
     command = world.get(event.switch, ON_PRESS_SWITCH)
     match command:
         case ("delete", str(entity)):
-            if entity in world:
-                yield Delete(entity)
+            yield Delete(
+                entity,
+                on_missing_entity=Response.IGNORE,
+            )
 
         case _:
             raise ValueError(f"Unknown switch command: {command!r}")

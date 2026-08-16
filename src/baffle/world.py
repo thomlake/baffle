@@ -3,6 +3,11 @@
 from collections.abc import Iterator
 from typing import Any, cast
 
+from baffle.errors import (
+    ComponentNotFoundError,
+    EntityAlreadyExistsError,
+    EntityNotFoundError,
+)
 from baffle.types import Component, ComponentDict, StateDict
 
 
@@ -60,13 +65,20 @@ class World:
     ) -> T:
         _validate_component(component)
 
-        try:
-            return cast(T, self._state[entity][component])
-        except KeyError:
+        components = self._state.get(entity)
+        if components is None:
             if default is _MISSING:
-                raise
+                raise EntityNotFoundError(entity)
 
             return cast(T, default)
+
+        if component not in components:
+            if default is _MISSING:
+                raise ComponentNotFoundError(entity, component)
+
+            return cast(T, default)
+
+        return cast(T, components[component])
 
     def has(self, entity: str, component: Component[Any]) -> bool:
         """Report whether an entity has a component."""
@@ -88,11 +100,14 @@ class World:
 
     def create(self, entity: str, components: ComponentDict) -> None:
         if entity in self._state:
-            raise ValueError(f"Entity already exists: {entity}")
+            raise EntityAlreadyExistsError(entity)
 
         self._state[entity] = _copy_components(components)
 
     def delete(self, entity: str) -> None:
+        if entity not in self._state:
+            raise EntityNotFoundError(entity)
+
         del self._state[entity]
 
     def set[T](
@@ -102,12 +117,20 @@ class World:
         value: T,
     ) -> None:
         _validate_component(component)
+        if entity not in self._state:
+            raise EntityNotFoundError(entity)
+
         self._state[entity][component] = value
 
     def unset(self, entity: str, component: Component[Any]) -> None:
         """Remove a component from an existing entity."""
 
         _validate_component(component)
+        if entity not in self._state:
+            raise EntityNotFoundError(entity)
+        if component not in self._state[entity]:
+            raise ComponentNotFoundError(entity, component)
+
         del self._state[entity][component]
 
     def copy(self) -> "World":

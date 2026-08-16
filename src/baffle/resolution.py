@@ -6,7 +6,11 @@ from enum import StrEnum
 from typing import Any
 
 from baffle.events import Event, Rejection
-from baffle.rules import BeforeRule, RejectRule, RequireRule
+from baffle.rules import (
+    BeforeRule,
+    RejectRule,
+    RequireRule,
+)
 from baffle.world import World
 
 
@@ -100,6 +104,21 @@ class Resolution:
         return None
 
 
+def _validate_before_rules(
+    rules: Iterable[BeforeRule],
+) -> tuple[BeforeRule, ...]:
+    rules = tuple(rules)
+
+    for rule in rules:
+        if not isinstance(rule, (RequireRule, RejectRule)):
+            raise TypeError(
+                "Resolution accepts only RequireRule and RejectRule; "
+                f"received {type(rule).__name__}"
+            )
+
+    return rules
+
+
 class Resolver:
     """Resolve events atomically using a shared event budget."""
 
@@ -109,16 +128,11 @@ class Resolver:
         *,
         limits: ExecutionLimits | None = None,
     ) -> None:
-        self._rules = tuple(rules)
+        rules = _validate_before_rules(rules)
         self._limits = ExecutionLimits() if limits is None else limits
         self._remaining_events = self._limits.max_events
 
-        for rule in self._rules:
-            if not isinstance(rule, (RequireRule, RejectRule)):
-                raise TypeError(
-                    "Resolution accepts only RequireRule and RejectRule; "
-                    f"received {type(rule).__name__}"
-                )
+        self._rules = rules
 
     def resolve(
         self,
