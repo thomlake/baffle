@@ -9,6 +9,7 @@ from baffle import (
     Create,
     Delete,
     Event,
+    Limit,
     ReactRule,
     Rejected,
     Rejection,
@@ -252,6 +253,125 @@ def test_add_uses_generic_plus_operation() -> None:
     assert world.get("player", LABELS) == ("old", "new")
 
 
+@pytest.mark.parametrize(
+    ("initial", "amount", "minimum", "maximum", "expected"),
+    [
+        (3, -5, Limit(0, Response.CLAMP), None, 0),
+        (8, 5, None, Limit(10, Response.CLAMP), 10),
+        (
+            5,
+            2,
+            Limit(0, Response.CLAMP),
+            Limit(10, Response.CLAMP),
+            7,
+        ),
+    ],
+)
+def test_add_clamps_result_to_configured_limits(
+    initial: int,
+    amount: int,
+    minimum: Limit[int] | None,
+    maximum: Limit[int] | None,
+    expected: int,
+) -> None:
+    world = World({"player": {HEALTH: initial}})
+
+    rejection = Add(
+        "player",
+        HEALTH,
+        amount,
+        minimum=minimum,
+        maximum=maximum,
+    ).apply(world)
+
+    assert rejection is None
+    assert world.get("player", HEALTH) == expected
+
+
+def test_add_applies_limits_when_initializing_component() -> None:
+    world = World({"player": {}})
+
+    rejection = Add(
+        "player",
+        HEALTH,
+        12,
+        maximum=Limit(10, Response.CLAMP),
+    ).apply(world)
+
+    assert rejection is None
+    assert world.get("player", HEALTH) == 10
+
+
+def test_add_can_reject_initialized_value_outside_limit() -> None:
+    world = World({"player": {}})
+    event = Add(
+        "player",
+        HEALTH,
+        -1,
+        minimum=Limit(0, Response.REJECT),
+    )
+
+    resolution = resolve(world, event)
+
+    assert resolution.rejected
+    assert resolution.rejection == Rejection(
+        "entity 'player' component health would be -1, below minimum 0"
+    )
+    assert not world.has("player", HEALTH)
+
+
+@pytest.mark.parametrize(
+    ("event", "reason"),
+    [
+        (
+            Add(
+                "player",
+                HEALTH,
+                -10,
+                minimum=Limit(0, Response.REJECT),
+            ),
+            "entity 'player' component health would be -5, below minimum 0",
+        ),
+        (
+            Add(
+                "player",
+                HEALTH,
+                10,
+                maximum=Limit(10, Response.REJECT),
+            ),
+            "entity 'player' component health would be 15, above maximum 10",
+        ),
+    ],
+)
+def test_add_rejects_result_outside_configured_limit(
+    event: Add[int],
+    reason: str,
+) -> None:
+    world = World({"player": {HEALTH: 5}})
+
+    resolution = resolve(world, event)
+
+    assert resolution.rejected
+    assert resolution.rejection == Rejection(reason)
+    assert resolution.rejected_by is None
+    assert world.get("player", HEALTH) == 5
+
+
+def test_add_supports_independent_limit_responses() -> None:
+    limits = {
+        "minimum": Limit(0, Response.REJECT),
+        "maximum": Limit(10, Response.CLAMP),
+    }
+    world = World({"player": {HEALTH: 9}})
+
+    accepted = resolve(world, Add("player", HEALTH, 5, **limits))
+    rejected = resolve(world, Add("player", HEALTH, -11, **limits))
+
+    assert accepted.accepted
+    assert rejected.rejected
+    assert world.get("player", HEALTH) == 10
+
+
 def test_add_propagates_unsupported_addition() -> None:
     tokens = frozenset({1})
     world = World({"player": {TOKENS: tokens}})
@@ -316,7 +436,7 @@ def test_valid_string_responses_follow_strenum_equality(
     assert world.snapshot() == expected
 
 
-def test_string_reject_response_is_used_by_core_rule() -> None:
+def test_string_reject_response_is_used_by_event() -> None:
     ruleset = Ruleset()
 
     resolution = resolve(
@@ -335,6 +455,10 @@ def test_string_reject_response_is_used_by_core_rule() -> None:
         lambda: Create(
             "player",
             on_existing_entity=Response.INITIALIZE,
+        ),
+        lambda: Create(
+            "player",
+            on_existing_entity=Response.CLAMP,
         ),
         lambda: Set(
             "player",
@@ -375,6 +499,59 @@ def test_invalid_response_identifies_event_and_field() -> None:
         )
 
 
+def test_limit_rejects_invalid_response() -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"Limit\.response .* got <Response\.IGNORE",
+    ):
+        Limit(0, Response.IGNORE)
+
+
+def test_add_rejects_non_limit_boundary() -> None:
+    with pytest.raises(
+        TypeError,
+        match="Add.minimum must be a Limit or None; got int",
+    ):
+        Add("player", HEALTH, 1, minimum=0)  # type: ignore[arg-type]
+
+
+def test_add_rejects_reversed_limits() -> None:
+    with pytest.raises(ValueError, match="minimum must not exceed maximum"):
+        Add(
+            "player",
+            HEALTH,
+            1,
+            minimum=Limit(10, Response.CLAMP),
+            maximum=Limit(0, Response.CLAMP),
+        )
+
+
+def test_add_rejects_incomparable_limits() -> None:
+    with pytest.raises(TypeError, match="limits must be mutually comparable"):
+        Add(
+            "player",
+            HEALTH,
+            1,
+            minimum=Limit(0, Response.CLAMP),
+            maximum=Limit("ten", Response.CLAMP),  # type: ignore[arg-type]
+        )
+
+
+def test_add_propagates_incompatible_limit_comparison() -> None:
+    world = World({"player": {HEALTH: 3}})
+    event = Add(
+        "player",
+        HEALTH,
+        1,
+        minimum=Limit("zero", Response.CLAMP),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(TypeError):
+        resolve(world, event)
+
+    assert world.get("player", HEALTH) == 3
+
+
 def test_response_fields_appear_in_event_representation() -> None:
     ignored = Delete("player")
     rejected = Delete("player", on_missing_entity=Response.REJECT)
@@ -382,6 +559,17 @@ def test_response_fields_appear_in_event_representation() -> None:
     assert "on_missing_entity=<Response.IGNORE" in repr(ignored)
     assert "on_missing_entity=<Response.REJECT" in repr(rejected)
     assert repr(ignored) != repr(rejected)
+
+
+def test_limits_appear_in_add_representation() -> None:
+    event = Add(
+        "player",
+        HEALTH,
+        1,
+        minimum=Limit(0, Response.REJECT),
+    )
+
+    assert "minimum=Limit(value=0, response=<Response.REJECT" in repr(event)
 
 
 def test_requirement_can_establish_mutation_precondition() -> None:

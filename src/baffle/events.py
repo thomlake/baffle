@@ -50,20 +50,36 @@ class Response(StrEnum):
     REJECT = "reject"
     IGNORE = "ignore"
     INITIALIZE = "initialize"
+    CLAMP = "clamp"
 
 
 def _validate_response(
-    event: Event,
+    owner: object,
     field_name: str,
     allowed: tuple[Response, ...],
 ) -> None:
-    value = getattr(event, field_name)
+    value = getattr(owner, field_name)
 
     if value not in allowed:
         choices = ", ".join(repr(item.value) for item in allowed)
         raise ValueError(
-            f"{type(event).__name__}.{field_name} must be one of: "
+            f"{type(owner).__name__}.{field_name} must be one of: "
             f"{choices}; got {value!r}"
+        )
+
+
+@dataclass(frozen=True)
+class Limit[T]:
+    """A value boundary and the response to crossing it."""
+
+    value: T
+    response: Response
+
+    def __post_init__(self) -> None:
+        _validate_response(
+            self,
+            "response",
+            (Response.REJECT, Response.CLAMP),
         )
 
 
@@ -198,6 +214,8 @@ class Add[T](Event):
     entity: str
     component: Component[T]
     amount: T
+    minimum: Limit[T] | None = field(default=None, kw_only=True)
+    maximum: Limit[T] | None = field(default=None, kw_only=True)
     on_missing_entity: Response = field(
         default=Response.REJECT,
         kw_only=True,
@@ -219,6 +237,28 @@ class Add[T](Event):
             (Response.REJECT, Response.INITIALIZE),
         )
 
+        for field_name in ("minimum", "maximum"):
+            limit = getattr(self, field_name)
+            if limit is not None and not isinstance(limit, Limit):
+                raise TypeError(
+                    f"Add.{field_name} must be a Limit or None; "
+                    f"got {type(limit).__name__}"
+                )
+
+        if self.minimum is not None and self.maximum is not None:
+            try:
+                reversed_limits = operator.gt(
+                    cast(Any, self.minimum.value),
+                    cast(Any, self.maximum.value), 
+                )
+            except TypeError:
+                raise TypeError(
+                    "Add limits must be mutually comparable"
+                ) from None
+
+            if reversed_limits:
+                raise ValueError("Add minimum must not exceed maximum")
+
     def apply(self, world: World) -> Rejection | None:
         try:
             current = world.get(self.entity, self.component)
@@ -231,10 +271,49 @@ class Add[T](Event):
             if self.on_missing_component == Response.REJECT:
                 return Rejection(error.reason)
 
-            world.set(self.entity, self.component, self.amount)
-            return None
+            value = self.amount
+        else:
+            value = cast(T, operator.add(cast(Any, current), self.amount))
 
-        value = cast(T, operator.add(current, self.amount))  # type: ignore
+        value, rejection = self._apply_limits(value)
+        if rejection is not None:
+            return rejection
+
         world.set(self.entity, self.component, value)
 
         return None
+
+    def _apply_limits(self, value: T) -> tuple[T, Rejection | None]:
+        if (
+            self.minimum is not None
+            and operator.lt(cast(Any, value), cast(Any, self.minimum.value))
+        ):
+            if self.minimum.response == Response.REJECT:
+                return (
+                    value,
+                    Rejection(
+                        f"entity {self.entity!r} component "
+                        f"{self.component!r} would be {value!r}, below "
+                        f"minimum {self.minimum.value!r}"
+                    ),
+                )
+
+            value = self.minimum.value
+
+        if (
+            self.maximum is not None
+            and operator.gt(cast(Any, value), cast(Any, self.maximum.value))
+        ):
+            if self.maximum.response == Response.REJECT:
+                return (
+                    value,
+                    Rejection(
+                        f"entity {self.entity!r} component "
+                        f"{self.component!r} would be {value!r}, above "
+                        f"maximum {self.maximum.value!r}"
+                    ),
+                )
+
+            value = self.maximum.value
+
+        return value, None

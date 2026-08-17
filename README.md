@@ -217,7 +217,7 @@ Most domain events are signals whose behavior is supplied by rules. The base
 `Event.apply` therefore does nothing. Baffle includes five state-changing
 events:
 
-- `Add(entity, component, amount)`
+- `Add(entity, component, amount, *, minimum=None, maximum=None)`
 - `Create(entity, components)`
 - `Delete(entity)`
 - `Set(entity, component, value)`
@@ -238,6 +238,7 @@ keep simple storage behavior and its expected outcomes local to the event:
 from baffle import (
     Add,
     Delete,
+    Limit,
     Response,
     Set,
 )
@@ -259,10 +260,23 @@ Add(
     1,
     on_missing_component=Response.INITIALIZE,
 )
+Add(
+    "player",
+    HEALTH,
+    -5,
+    minimum=Limit(0, Response.CLAMP),
+    maximum=Limit(100, Response.CLAMP),
+)
+Add(
+    "player",
+    KEYS,
+    -1,
+    minimum=Limit(0, Response.REJECT),
+)
 ```
 
-Response fields are typed as `Response`. Each event validates that the selected
-value is meaningful for that particular field.
+Response fields are typed as `Response`. Each event and limit validates that
+the selected value is meaningful for that particular condition.
 
 Responses have these general meanings:
 
@@ -271,6 +285,7 @@ Responses have these general meanings:
 | `REJECT` | returns a `Rejection` without changing state | `REJECTED` |
 | `IGNORE` | returns `None` without changing state | `ACCEPTED` |
 | `INITIALIZE` | initializes the missing component and returns `None` | `ACCEPTED` |
+| `CLAMP` | substitutes a crossed limit and returns `None` | `ACCEPTED` |
 
 Each event exposes only the responses that make sense for its operation:
 
@@ -283,6 +298,7 @@ Each event exposes only the responses that make sense for its operation:
 | `Unset` cannot find its component | `on_missing_component` | `REJECT`, `IGNORE` | `IGNORE` |
 | `Add` cannot find its entity | `on_missing_entity` | `REJECT`, `IGNORE` | `REJECT` |
 | `Add` cannot find its component | `on_missing_component` | `REJECT`, `INITIALIZE` | `INITIALIZE` |
+| `Add` would cross a `Limit` | `Limit.response` | `REJECT`, `CLAMP` | required |
 
 The defaults ignore conditions where the requested postcondition already holds,
 such as deleting an absent entity. Missing entities reject `Set` and `Add`
@@ -290,9 +306,17 @@ because ignoring them would silently discard a requested write. An ignored
 event is still accepted, so normal react rules observe it.
 
 `Set` always creates a missing component. `Add` initializes a missing component
-directly to its first amount; otherwise it applies Python's `+` operator to the
-current value and amount. This works for any compatible component type without
-assuming a universal additive identity such as zero.
+from its first amount; otherwise it applies Python's `+` operator to the current
+value and amount. This works for any compatible component type without assuming
+a universal additive identity such as zero.
+
+`Add.minimum` and `Add.maximum` accept optional `Limit` objects. Limits apply to
+the resulting value, including a value produced by component initialization.
+Each bound responds independently: `CLAMP` stores the boundary value, while
+`REJECT` rejects the event without committing the attempted addition. When both
+are present, the minimum must not exceed the maximum. An unbounded `Add` still
+requires only compatible `+` operands; configured limits additionally require
+values that support ordering comparisons.
 
 Response fields appear in the default event representation so logs and traces
 distinguish events with different behavior. An accepted ignored mutation is not
