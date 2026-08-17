@@ -3,7 +3,7 @@
 import operator
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from baffle.errors import (
     ComponentNotFoundError,
