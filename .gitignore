@@ -1,6 +1,6 @@
 # General
 .DS_Store
-demo/scratch/*
+demo/scratch/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
