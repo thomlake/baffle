@@ -191,8 +191,9 @@ def push(world: World, event: EnterTile):
 def unlock(world: World, event: EnterTile):
     for entity in world.query(POSITION, LOCK):
         lock = world.get(entity, LOCK)
+        position = world.get(entity, POSITION)
         count = world.get(event.entity, lock, default=0)
-        if world.get(entity, POSITION) == event.position and count > 0:
+        if event.position == position and count > 0:
             yield Set(entity=event.entity, component=lock, value=count - 1)
             yield Delete(entity=entity)
 
