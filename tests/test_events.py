@@ -11,6 +11,7 @@ from baffle.events import (
     Set,
     Unset,
 )
+from baffle.resolution import resolve
 from baffle.types import Component
 from baffle.world import World
 
@@ -65,11 +66,14 @@ def test_rejected_retains_root_event_and_rejection() -> None:
 def test_rejected_does_not_change_world() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    Rejected(
-        root=Move("player", (2, 1)),
-        event=Set("player", POSITION, (2, 1)),
-        rejection=Rejection("blocked"),
-    ).apply(world)
+    resolve(
+        world,
+        Rejected(
+            root=Move("player", (2, 1)),
+            event=Set("player", POSITION, (2, 1)),
+            rejection=Rejection("blocked"),
+        ),
+    )
 
     assert world.snapshot() == {
         "player": {
@@ -81,13 +85,16 @@ def test_rejected_does_not_change_world() -> None:
 def test_create_applies_to_world() -> None:
     world = World({})
 
-    Create(
-        entity="player",
-        components={
-            HEALTH: 3,
-            POSITION: (1, 2),
-        },
-    ).apply(world)
+    resolve(
+        world,
+        Create(
+            entity="player",
+            components={
+                HEALTH: 3,
+                POSITION: (1, 2),
+            },
+        ),
+    )
 
     assert world.snapshot() == {
         "player": {
@@ -100,7 +107,7 @@ def test_create_applies_to_world() -> None:
 def test_delete_applies_to_world() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    Delete("player").apply(world)
+    resolve(world, Delete("player"))
 
     assert world.snapshot() == {}
 
@@ -108,7 +115,7 @@ def test_delete_applies_to_world() -> None:
 def test_set_applies_to_world() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    Set("player", HEALTH, 2).apply(world)
+    resolve(world, Set("player", HEALTH, 2))
 
     assert world.get("player", HEALTH) == 2
 
@@ -116,6 +123,6 @@ def test_set_applies_to_world() -> None:
 def test_unset_applies_to_world() -> None:
     world = World({"player": {SOLID: True}})
 
-    Unset("player", SOLID).apply(world)
+    resolve(world, Unset("player", SOLID))
 
-    assert not world.has("player", SOLID)
+    assert not world.has_component("player", SOLID)

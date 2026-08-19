@@ -6,13 +6,11 @@ import pytest
 from baffle.events import Event, Rejection, Set
 from baffle.resolution import (
     ExecutionLimits,
-    Requirement,
-    Resolution,
     ResolutionLimitError,
     ResolutionStatus,
     resolve,
 )
-from baffle.rules import ReactRule, RejectRule, RequireRule
+from baffle.rules import ApplyRule, ReactRule, RejectRule, RequireRule
 from baffle.types import Component
 from baffle.world import World
 
@@ -43,6 +41,17 @@ class Chain(Event):
     remaining: int
 
 
+@dataclass(frozen=True)
+class Adjust(Event):
+    entity: str
+    amount: int
+
+
+@dataclass(frozen=True)
+class SpecialAdjust(Adjust):
+    pass
+
+
 def test_event_applies_when_accepted() -> None:
     world = World({"player": {HEALTH: 3}})
 
@@ -57,7 +66,128 @@ def test_event_applies_when_accepted() -> None:
     assert not resolution.aborted
     assert resolution.rejection is None
     assert resolution.rejected_by is None
+    assert resolution.applied_by is not None
+    assert resolution.applied_by.name == "baffle.set"
     assert world.get("player", HEALTH) == 2
+
+
+def test_apply_rule_performs_atomic_check_and_write() -> None:
+    def adjust_health(
+        world: World,
+        event: Adjust,
+    ) -> Rejection | None:
+        value = world.get(event.entity, HEALTH) + event.amount
+        if value < 0:
+            return Rejection("insufficient health")
+
+        world.set(event.entity, HEALTH, value)
+        return None
+
+    rule = ApplyRule("adjust_health", Adjust, adjust_health)
+    world = World({"player": {HEALTH: 3}})
+
+    accepted = resolve(world, Adjust("player", -2), [rule])
+    rejected = resolve(world, Adjust("player", -2), [rule])
+
+    assert accepted.accepted
+    assert rejected.rejected
+    assert rejected.rejection == Rejection("insufficient health")
+    assert rejected.rejected_by is rule
+    assert rejected.applied_by is rule
+    assert world.get("player", HEALTH) == 1
+
+
+def test_apply_rejection_rolls_back_required_changes() -> None:
+    def spend_health(world: World, event: Move) -> Iterable[Event]:
+        yield Set(event.entity, HEALTH, 1)
+
+    def reject_application(
+        world: World,
+        event: Move,
+    ) -> Rejection:
+        assert world.get(event.entity, HEALTH) == 1
+        return Rejection("application rejected")
+
+    apply_rule = ApplyRule("reject_application", Move, reject_application)
+    world = World({"player": {HEALTH: 3}})
+
+    resolution = resolve(
+        world,
+        Move("player", (1, 0)),
+        [
+            RequireRule("spend_health", Move, spend_health),
+            apply_rule,
+        ],
+    )
+
+    assert resolution.rejected
+    assert resolution.rejected_by is apply_rule
+    assert resolution.applied_by is apply_rule
+    assert resolution.rejection == Rejection("application rejected")
+    assert world.get("player", HEALTH) == 3
+
+
+def test_most_specific_apply_rule_handles_subclass() -> None:
+    applied: list[str] = []
+
+    def apply_adjust(world: World, event: Adjust) -> None:
+        applied.append("adjust")
+
+    def apply_special(world: World, event: SpecialAdjust) -> None:
+        applied.append("special")
+
+    resolution = resolve(
+        World({}),
+        SpecialAdjust("player", 1),
+        [
+            ApplyRule("apply_adjust", Adjust, apply_adjust),
+            ApplyRule("apply_special", SpecialAdjust, apply_special),
+        ],
+    )
+
+    assert resolution.accepted
+    assert resolution.applied_by is not None
+    assert resolution.applied_by.name == "apply_special"
+    assert applied == ["special"]
+
+
+def test_supplied_apply_rule_replaces_builtin_for_same_event_type() -> None:
+    def ignore_set(world: World, event: Set[object]) -> None:
+        return None
+
+    rule = ApplyRule("ignore_set", Set, ignore_set)
+    world = World({"player": {HEALTH: 3}})
+
+    resolution = resolve(
+        world,
+        Set("player", HEALTH, 1),
+        [rule],
+    )
+
+    assert resolution.accepted
+    assert resolution.applied_by is rule
+    assert world.get("player", HEALTH) == 3
+
+
+def test_apply_rule_must_return_rejection_or_none() -> None:
+    def invalid_result(world: World, event: Move) -> object:
+        return object()
+
+    with pytest.raises(
+        TypeError,
+        match="must return Rejection or None",
+    ):
+        resolve(
+            World({}),
+            Move("player", (1, 0)),
+            [
+                ApplyRule(
+                    "invalid_result",
+                    Move,
+                    invalid_result,  # type: ignore[arg-type]
+                )
+            ],
+        )
 
 
 def test_required_events_record_rule_provenance() -> None:
@@ -268,15 +398,13 @@ def test_direct_rejection_discards_required_changes() -> None:
     assert resolution.rejection == Rejection("blocked")
     assert resolution.rejected_by is reject_rule
     assert world.snapshot() == initial
-    assert resolution.requirements == (
-        Requirement(
-            rule=require_rule,
-            resolution=Resolution(
-                event=Set("player", HEALTH, 2),
-                status=ResolutionStatus.ACCEPTED,
-            ),
-        ),
-    )
+    assert len(resolution.requirements) == 1
+    requirement = resolution.requirements[0]
+    assert requirement.rule is require_rule
+    assert requirement.resolution.event == Set("player", HEALTH, 2)
+    assert requirement.resolution.accepted
+    assert requirement.resolution.applied_by is not None
+    assert requirement.resolution.applied_by.name == "baffle.set"
 
 
 def test_child_rejection_aborts_parent() -> None:
@@ -420,7 +548,7 @@ def test_resolve_rejects_react_rules() -> None:
 
     with pytest.raises(
         TypeError,
-        match="accepts only RequireRule and RejectRule",
+        match="accepts only RequireRule, RejectRule, and ApplyRule",
     ):
         resolve(
             World({}),
@@ -588,6 +716,7 @@ def test_accepted_resolution_has_no_rejected_resolution() -> None:
     resolution = resolve(World({}), Move("player", (1, 0)))
 
     assert resolution.accepted
+    assert resolution.applied_by is None
     assert resolution.rejected_resolution is None
 
 

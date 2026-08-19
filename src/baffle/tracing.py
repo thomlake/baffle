@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from baffle.resolution import Requirement, Resolution
+from baffle.rules import ApplyRule
 from baffle.submission import Reaction, ResolutionRef, Trace
 
 
@@ -131,7 +132,12 @@ def format_trace(
             lines.append(
                 indentation
                 + "  "
-                + f"reject {rejected_by.name}: "
+                + (
+                    "apply"
+                    if isinstance(rejected_by, ApplyRule)
+                    else "reject"
+                )
+                + f" {rejected_by.name}: "
                 + format_object(rejection.reason)
             )
 

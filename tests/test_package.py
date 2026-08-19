@@ -22,8 +22,8 @@ def test_readme_example_runs() -> None:
         Event,
         Rejection,
         Ruleset,
-        Set,
         World,
+        apply,
         format_trace,
         reject,
         require,
@@ -55,9 +55,9 @@ def test_readme_example_runs() -> None:
 
         return None
 
-    @require(after=("reject_solids",))
-    def update_position(world: World, event: EnterTile) -> Iterable[Event]:
-        yield Set(event.entity, position, event.destination)
+    @apply
+    def update_position(world: World, event: EnterTile) -> None:
+        world.set(event.entity, position, event.destination)
 
     ruleset = Ruleset([enter_tile, reject_solids, update_position])
     world = World(

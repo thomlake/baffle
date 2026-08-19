@@ -6,7 +6,13 @@ from enum import StrEnum
 from typing import Any
 
 from baffle.events import Event, Rejection
-from baffle.rules import BeforeRule, RejectRule, RequireRule
+from baffle.rules import (
+    ApplyRule,
+    RejectRule,
+    RequireRule,
+    ResolveRule,
+    Ruleset,
+)
 from baffle.world import World
 
 
@@ -64,7 +70,8 @@ class Resolution:
     status: ResolutionStatus
     requirements: tuple[Requirement, ...] = ()
     rejection: Rejection | None = None
-    rejected_by: RejectRule[Any] | None = None
+    rejected_by: RejectRule[Any] | ApplyRule[Any] | None = None
+    applied_by: ApplyRule[Any] | None = None
 
     @property
     def accepted(self) -> bool:
@@ -105,20 +112,25 @@ class Resolver:
 
     def __init__(
         self,
-        rules: Iterable[BeforeRule] = (),
+        rules: Iterable[ResolveRule] = (),
         *,
         limits: ExecutionLimits | None = None,
     ) -> None:
-        self._rules = tuple(rules)
-        self._limits = ExecutionLimits() if limits is None else limits
-        self._remaining_events = self._limits.max_events
+        rules = tuple(rules)
 
-        for rule in self._rules:
-            if not isinstance(rule, (RequireRule, RejectRule)):
+        for rule in rules:
+            if not isinstance(rule, (RequireRule, RejectRule, ApplyRule)):
                 raise TypeError(
-                    "Resolution accepts only RequireRule and RejectRule; "
+                    "Resolution accepts only RequireRule, RejectRule, and "
+                    "ApplyRule; "
                     f"received {type(rule).__name__}"
                 )
+
+        ruleset = Ruleset(rules)
+        self._before_rules = ruleset.before_rules
+        self._apply_rules = ruleset.apply_rules
+        self._limits = ExecutionLimits() if limits is None else limits
+        self._remaining_events = self._limits.max_events
 
     def resolve(
         self,
@@ -127,7 +139,7 @@ class Resolver:
     ) -> Resolution:
         """Atomically resolve one event and its requirements."""
 
-        world_copy = world.copy()
+        world_copy = world._copy()
         resolution = self._resolve(
             world_copy,
             event,
@@ -135,7 +147,7 @@ class Resolver:
         )
 
         if resolution.accepted:
-            world.replace(world_copy)
+            world._replace(world_copy)
 
         return resolution
 
@@ -151,7 +163,7 @@ class Resolver:
 
         requirements: list[Requirement] = []
 
-        for rule in self._rules:
+        for rule in self._before_rules:
             if not isinstance(event, rule.event_type):
                 continue
 
@@ -198,13 +210,52 @@ class Resolver:
                     f"Unknown before rule: {type(rule).__name__}"
                 )
 
-        event.apply(world)
+        apply_rule = self._select_apply_rule(event)
+
+        if apply_rule is not None:
+            rejection = apply_rule.run(world, event)
+
+            if rejection is not None:
+                if not isinstance(rejection, Rejection):
+                    raise TypeError(
+                        f"Apply rule {apply_rule.name!r} must return "
+                        "Rejection or None, got "
+                        f"{type(rejection).__name__}"
+                    )
+
+                return Resolution(
+                    event=event,
+                    status=ResolutionStatus.REJECTED,
+                    requirements=tuple(requirements),
+                    rejection=rejection,
+                    rejected_by=apply_rule,
+                    applied_by=apply_rule,
+                )
 
         return Resolution(
             event=event,
             status=ResolutionStatus.ACCEPTED,
             requirements=tuple(requirements),
+            applied_by=apply_rule,
         )
+
+    def _select_apply_rule(
+        self,
+        event: Event,
+    ) -> ApplyRule[Any] | None:
+        """Select the most specific application rule for an event."""
+
+        event_mro = type(event).mro()
+        matches = [
+            rule
+            for rule in self._apply_rules
+            if rule.event_type in event_mro
+        ]
+
+        if not matches:
+            return None
+
+        return min(matches, key=lambda rule: event_mro.index(rule.event_type))
 
     def _check_depth(self, event: Event, depth: int) -> None:
         if depth > self._limits.max_depth:
@@ -228,7 +279,7 @@ class Resolver:
 def resolve(
     world: World,
     event: Event,
-    rules: Iterable[BeforeRule] = (),
+    rules: Iterable[ResolveRule] = (),
     *,
     limits: ExecutionLimits | None = None,
 ) -> Resolution:

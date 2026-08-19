@@ -10,6 +10,7 @@ from baffle import (
     Ruleset,
     Set,
     World,
+    apply,
     format_trace,
     react,
     reject,
@@ -134,11 +135,11 @@ def occupied(world: World, event: Mark):
         return Rejection("that square is already taken")
 
 
-@require
+@apply
 def claim_position(world: World, event: Mark):
     board = world.get(GAME, BOARD)
     new_board = update_board(board, event.position, event.player)
-    yield Set(GAME, BOARD, new_board)
+    world.set(GAME, BOARD, new_board)
 
 
 @react

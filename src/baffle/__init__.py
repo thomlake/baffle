@@ -18,11 +18,13 @@ from baffle.resolution import (
     resolve,
 )
 from baffle.rules import (
+    ApplyRule,
     ReactRule,
     RejectRule,
     RequireRule,
     Rule,
     Ruleset,
+    apply,
     react,
     reject,
     require,
@@ -41,6 +43,7 @@ from baffle.world import World
 
 
 __all__ = [
+    "ApplyRule",
     "Component",
     "Create",
     "Delete",
@@ -67,6 +70,7 @@ __all__ = [
     "TraceVisit",
     "Unset",
     "World",
+    "apply",
     "format_trace",
     "react",
     "reject",

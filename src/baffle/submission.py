@@ -112,7 +112,7 @@ def submit(
     """Submit an event and process reactions until quiescence."""
 
     resolver = Resolver(
-        ruleset.before_rules,
+        (*ruleset.before_rules, *ruleset.apply_rules),
         limits=limits,
     )
     pending: deque[tuple[Event, Reaction | None]] = deque([(event, None)])

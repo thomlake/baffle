@@ -5,11 +5,14 @@ import pytest
 
 from baffle.events import Event, Rejection, Set
 from baffle.rules import (
+    BUILTIN_APPLY_RULES,
+    ApplyRule,
     ReactRule,
     RejectRule,
     RequireRule,
     Rule,
     Ruleset,
+    apply,
     react,
     reject,
     require,
@@ -42,6 +45,10 @@ def reject_blocked_move(world: World, event: Move) -> Rejection | None:
 
 def react_to_move(world: World, event: Move) -> Iterable[Event]:
     return ()
+
+
+def apply_move(world: World, event: Move) -> None:
+    world.set(event.entity, POSITION, event.destination)
 
 
 def test_require_rule_stores_event_type_and_emitter() -> None:
@@ -83,6 +90,17 @@ def test_reject_rule_may_allow_event() -> None:
     )
 
     assert rejection is None
+
+
+def test_apply_rule_performs_state_transition() -> None:
+    rule = ApplyRule("apply_move", Move, apply_move)
+    world = World({"player": {}})
+
+    rejection = rule.run(world, Move("player", (1, 2)))
+
+    assert rule.event_type is Move
+    assert rejection is None
+    assert world.get("player", POSITION) == (1, 2)
 
 
 def test_react_rule_stores_event_type_and_emitter() -> None:
@@ -130,18 +148,25 @@ def test_bare_decorators_infer_event_type_and_rule_kind() -> None:
     def rejected(world: World, event: Move) -> Rejection | None:
         return None
 
+    @apply
+    def applied(world: World, event: Move) -> Rejection | None:
+        return None
+
     @react
     def reacted(world: World, event: Move) -> Iterable[Event]:
         return ()
 
     assert isinstance(required, RequireRule)
     assert isinstance(rejected, RejectRule)
+    assert isinstance(applied, ApplyRule)
     assert isinstance(reacted, ReactRule)
     assert required.event_type is Move
     assert rejected.event_type is Move
+    assert applied.event_type is Move
     assert reacted.event_type is Move
     assert required.name == "required"
     assert rejected.name == "rejected"
+    assert applied.name == "applied"
     assert reacted.name == "reacted"
 
 
@@ -157,6 +182,14 @@ def test_configured_decorator_sets_ordering_metadata() -> None:
     assert position.name == "position"
     assert position.after == ("movement",)
     assert position.before == ("collision",)
+
+
+def test_configured_apply_decorator_sets_name() -> None:
+    @apply(name="movement")
+    def movement(world: World, event: Move) -> Rejection | None:
+        return None
+
+    assert movement.name == "movement"
 
 
 def test_decorated_rule_remains_callable() -> None:
@@ -341,8 +374,15 @@ def test_ruleset_sorts_before_rules_and_react_rules_independently() -> None:
 
     ruleset = Ruleset([second, third, first, fourth])
 
-    assert ruleset.rules == (second, third, first, fourth)
+    assert ruleset.rules == (
+        *BUILTIN_APPLY_RULES,
+        second,
+        third,
+        first,
+        fourth,
+    )
     assert ruleset.before_rules == (first, second)
+    assert ruleset.apply_rules == BUILTIN_APPLY_RULES
     assert ruleset.react_rules == (fourth, third)
 
 
@@ -415,3 +455,21 @@ def test_rule_base_is_not_accepted_as_executable_rule() -> None:
 
     with pytest.raises(TypeError, match="Unknown rule type"):
         Ruleset([rule])  # type: ignore[list-item]
+
+
+def test_apply_rule_rejects_ordering_constraints() -> None:
+    with pytest.raises(ValueError, match="cannot have ordering constraints"):
+        ApplyRule(
+            "apply_move",
+            Move,
+            apply_move,
+            after=("something",),
+        )
+
+
+def test_ruleset_rejects_multiple_apply_rules_for_same_event_type() -> None:
+    first = ApplyRule("first", Move, apply_move)
+    second = ApplyRule("second", Move, apply_move)
+
+    with pytest.raises(ValueError, match="Multiple apply rules for Move"):
+        Ruleset([first, second])

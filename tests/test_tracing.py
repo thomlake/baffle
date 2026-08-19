@@ -5,7 +5,7 @@ import pytest
 
 from baffle.events import Event, Rejected, Rejection, Set
 from baffle.resolution import Requirement, ResolutionStatus
-from baffle.rules import ReactRule, RejectRule, RequireRule, Ruleset
+from baffle.rules import ApplyRule, ReactRule, RejectRule, RequireRule, Ruleset
 from baffle.submission import Reaction, ResolutionRef, Trace, submit
 from baffle.tracing import format_trace, walk_trace
 from baffle.types import Component
@@ -162,6 +162,26 @@ def test_format_trace_includes_rejection_provenance() -> None:
             "    react mark_rejected on Rejected(root=Step(entity='player'), "
             "event=Move(entity='player'), rejection=Rejection(reason='blocked')) "
             "-> [1] ACCEPTED Marker(name='rejected')",
+        ]
+    )
+
+
+def test_format_trace_identifies_apply_rejection() -> None:
+    def reject_application(world: World, event: Move) -> Rejection:
+        return Rejection("blocked during application")
+
+    trace = submit(
+        World({}),
+        Move("player"),
+        Ruleset(
+            [ApplyRule("move", Move, reject_application)]
+        ),
+    )
+
+    assert format_trace(trace) == "\n".join(
+        [
+            "[0] REJECTED Move(entity='player')",
+            "  apply move: blocked during application",
         ]
     )
 

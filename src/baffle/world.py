@@ -36,20 +36,24 @@ class World:
     dictionaries, not arbitrary values stored inside them.
     """
 
-    def __init__(self, state: StateDict) -> None:
+    def __init__(self, state: StateDict | None = None) -> None:
+        if state is None:
+            state = {}
+
         self._state = {
             entity: _copy_components(components)
             for entity, components in state.items()
         }
 
-    def __contains__(self, entity: str) -> bool:
+    def has_entity(self, entity: str) -> bool:
+        """Report whether an entity exists."""
+
         return entity in self._state
 
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._state)
+    def entities(self) -> Iterator[str]:
+        """Yield every entity identifier."""
 
-    def __len__(self) -> int:
-        return len(self._state)
+        return iter(self._state)
 
     def get[T](
         self,
@@ -68,7 +72,11 @@ class World:
 
             return cast(T, default)
 
-    def has(self, entity: str, component: Component[Any]) -> bool:
+    def has_component(
+        self,
+        entity: str,
+        component: Component[Any],
+    ) -> bool:
         """Report whether an entity has a component."""
 
         _validate_component(component)
@@ -110,13 +118,18 @@ class World:
         _validate_component(component)
         del self._state[entity][component]
 
-    def copy(self) -> "World":
+    def _copy(self) -> "World":
         """Return an independent working copy."""
 
         return World(self._state)
 
-    def replace(self, world: "World") -> None:
-        self._state = world._state
+    def _replace(self, world: "World") -> None:
+        """Replace state without retaining aliases to a working world."""
+
+        self._state = {
+            entity: dict(components)
+            for entity, components in world._state.items()
+        }
 
     def snapshot(self) -> dict[str, dict[Component[Any], object]]:
         """Return an independent snapshot of the entity dictionaries."""

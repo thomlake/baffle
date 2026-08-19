@@ -6,7 +6,15 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol, cast, get_type_hints, overload
 
-from baffle.events import Event, Rejected, Rejection
+from baffle.events import (
+    Create,
+    Delete,
+    Event,
+    Rejected,
+    Rejection,
+    Set,
+    Unset,
+)
 from baffle.world import World
 
 
@@ -47,12 +55,24 @@ class RejectRule[E: Event](Rule[E, Rejection | None]):
 
 
 @dataclass(frozen=True)
+class ApplyRule[E: Event](Rule[E, Rejection | None]):
+    """Perform an event's terminal atomic state transition."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+
+        if self.after or self.before:
+            raise ValueError("Apply rules cannot have ordering constraints")
+
+
+@dataclass(frozen=True)
 class ReactRule[E: Event](Rule[E, Iterable[Event]]):
     """Emit subsequent events in reaction to a resolved event."""
 
 
 type BeforeRule = RequireRule[Any] | RejectRule[Any]
-type AnyRule = BeforeRule | ReactRule[Any]
+type ResolveRule = BeforeRule | ApplyRule[Any]
+type AnyRule = ResolveRule | ReactRule[Any]
 
 
 class _RequireDecorator(Protocol):
@@ -67,6 +87,13 @@ class _RejectDecorator(Protocol):
         self,
         run: Callable[[World, E], Rejection | None],
     ) -> RejectRule[E]: ...
+
+
+class _ApplyDecorator(Protocol):
+    def __call__[E: Event](
+        self,
+        run: Callable[[World, E], Rejection | None],
+    ) -> ApplyRule[E]: ...
 
 
 class _ReactDecorator(Protocol):
@@ -163,6 +190,43 @@ def reject(
 
 
 @overload
+def apply[E: Event](
+    run: Callable[[World, E], Rejection | None],
+    /,
+) -> ApplyRule[E]: ...
+
+
+@overload
+def apply(
+    *,
+    name: str | None = None,
+) -> _ApplyDecorator: ...
+
+
+def apply(
+    run: Callable[[World, Any], Rejection | None] | None = None,
+    /,
+    *,
+    name: str | None = None,
+) -> ApplyRule[Any] | _ApplyDecorator:
+    """Create an apply rule from an annotated callback."""
+
+    def decorate(
+        callback: Callable[[World, Any], Rejection | None],
+    ) -> ApplyRule[Any]:
+        return ApplyRule(
+            _rule_name(callback, name),
+            _event_type(callback),
+            callback,
+        )
+
+    if run is None:
+        return cast(_ApplyDecorator, decorate)
+
+    return decorate(run)
+
+
+@overload
 def react[E: Event](
     run: Callable[[World, E], Iterable[Event]],
     /,
@@ -252,24 +316,66 @@ def _event_type(run: Callable[..., object]) -> type[Event]:
     return event_type
 
 
+def _apply_create(world: World, event: Create) -> None:
+    world.create(event.entity, event.components)
+
+
+def _apply_delete(world: World, event: Delete) -> None:
+    world.delete(event.entity)
+
+
+def _apply_set(world: World, event: Set[Any]) -> None:
+    world.set(event.entity, event.component, event.value)
+
+
+def _apply_unset(world: World, event: Unset) -> None:
+    world.unset(event.entity, event.component)
+
+
+BUILTIN_APPLY_RULES: tuple[ApplyRule[Any], ...] = (
+    ApplyRule("baffle.create", Create, _apply_create),
+    ApplyRule("baffle.delete", Delete, _apply_delete),
+    ApplyRule("baffle.set", Set, _apply_set),
+    ApplyRule("baffle.unset", Unset, _apply_unset),
+)
+
+
 @dataclass(frozen=True, init=False)
 class Ruleset:
     """An immutable, validated collection of ordered rules."""
 
     rules: tuple[AnyRule, ...]
     before_rules: tuple[BeforeRule, ...]
+    apply_rules: tuple[ApplyRule[Any], ...]
     react_rules: tuple[ReactRule[Any], ...]
 
     def __init__(self, rules: Iterable[AnyRule] = ()) -> None:
-        rules = tuple(rules)
+        supplied_rules = tuple(rules)
 
-        for rule in rules:
-            if not isinstance(rule, (RequireRule, RejectRule, ReactRule)):
+        for rule in supplied_rules:
+            if not isinstance(
+                rule,
+                (RequireRule, RejectRule, ApplyRule, ReactRule),
+            ):
                 raise TypeError(f"Unknown rule type: {type(rule).__name__}")
 
+        supplied_apply_types = {
+            rule.event_type
+            for rule in supplied_rules
+            if isinstance(rule, ApplyRule)
+        }
+        default_apply_rules = tuple(
+            rule
+            for rule in BUILTIN_APPLY_RULES
+            if rule.event_type not in supplied_apply_types
+        )
+        rules = (*default_apply_rules, *supplied_rules)
+
         _validate_unique_names(rules)
+        _validate_unique_apply_types(rules)
 
         before_rules: list[BeforeRule] = []
+        apply_rules: list[ApplyRule[Any]] = []
         react_rules: list[ReactRule[Any]] = []
 
         for rule in rules:
@@ -283,6 +389,14 @@ class Ruleset:
                     )
 
                 before_rules.append(rule)
+            elif isinstance(rule, ApplyRule):
+                if issubclass(rule.event_type, Rejected):
+                    raise TypeError(
+                        "Rejected is observation-only; dispatch on it with "
+                        "ReactRule, not ApplyRule"
+                    )
+
+                apply_rules.append(rule)
             else:
                 react_rules.append(rule)
 
@@ -294,6 +408,7 @@ class Ruleset:
             "before_rules",
             sort_rules(before_rules),
         )
+        object.__setattr__(self, "apply_rules", tuple(apply_rules))
         object.__setattr__(
             self,
             "react_rules",
@@ -317,6 +432,23 @@ def _validate_unique_names(rules: tuple[AnyRule, ...]) -> None:
         seen.add(rule.name)
 
 
+def _validate_unique_apply_types(rules: tuple[AnyRule, ...]) -> None:
+    by_type: dict[type[Event], ApplyRule[Any]] = {}
+
+    for rule in rules:
+        if not isinstance(rule, ApplyRule):
+            continue
+
+        previous = by_type.get(rule.event_type)
+        if previous is not None:
+            raise ValueError(
+                f"Multiple apply rules for {rule.event_type.__name__}: "
+                f"{previous.name!r} and {rule.name!r}"
+            )
+
+        by_type[rule.event_type] = rule
+
+
 def _validate_ordering_references(rules: tuple[AnyRule, ...]) -> None:
     by_name = {rule.name: rule for rule in rules}
 
@@ -330,15 +462,24 @@ def _validate_ordering_references(rules: tuple[AnyRule, ...]) -> None:
                     f"{reference!r}"
                 ) from None
 
-            rule_is_react = isinstance(rule, ReactRule)
-            target_is_react = isinstance(target, ReactRule)
+            rule_sequence = _rule_sequence(rule)
+            target_sequence = _rule_sequence(target)
 
-            if rule_is_react != target_is_react:
+            if rule_sequence != target_sequence:
                 raise ValueError(
                     f"Rule {rule.name!r} cannot be ordered relative to "
                     f"{reference!r} because they run in different "
                     "execution sequences"
                 )
+
+
+def _rule_sequence(rule: AnyRule) -> str:
+    if isinstance(rule, ApplyRule):
+        return "apply"
+    if isinstance(rule, ReactRule):
+        return "react"
+
+    return "before"
 
 
 def sort_rules[R: Rule[Any, Any]](

@@ -11,6 +11,7 @@ from baffle import (
     Ruleset,
     Set,
     World,
+    apply,
     format_trace,
     react,
     reject,
@@ -219,18 +220,14 @@ def grid_geometry(world: World, event: EnterTile):
         return Rejection(f"static solid at position {event.position}")
 
 
-@require
+@apply
 def set_position(world: World, event: EnterTile):
-    yield Set(
-        entity=event.entity,
-        component=POSITION,
-        value=event.position,
-    )
+    world.set(event.entity, POSITION, event.position)
 
 
 @react
 def trigger_collect(world: World, event: EnterTile):
-    if not world.has(event.entity, COLLECTOR):
+    if not world.has_component(event.entity, COLLECTOR):
         return
 
     for entity in world.query(POSITION, COLLECTABLE):
@@ -241,7 +238,7 @@ def trigger_collect(world: World, event: EnterTile):
 @require
 def execute_collect(world: World, event: Collect):
     if (
-        event.collector in world
+        world.has_entity(event.collector)
         and (collectable := world.get(event.collectable, COLLECTABLE, default=None))
     ):
         component, amount = collectable
@@ -252,7 +249,7 @@ def execute_collect(world: World, event: Collect):
 
 @react
 def trigger_press_switch(world: World, event: EnterTile):
-    if not world.has(event.entity, SOLID):
+    if not world.has_component(event.entity, SOLID):
         return
     
     for entity in world.query(POSITION, SWITCH_STATUS):
@@ -271,13 +268,13 @@ def execute_press_switch(world: World, event: PressSwitch):
     command = world.get(event.switch, ON_PRESS_SWITCH)
     match command:
         case ("delete", str(entity)):
-            if entity in world:
+            if world.has_entity(entity):
                 yield Delete(entity)
 
         case _:
             raise ValueError(f"Unknown switch command: {command!r}")
 
-    if event.switch in world:
+    if world.has_entity(event.switch):
         yield Set(
             entity=event.switch,
             component=SWITCH_STATUS,

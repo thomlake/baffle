@@ -37,6 +37,12 @@ def test_world_rejects_string_component_keys() -> None:
         World({"player": {"health": 3}})  # type: ignore[dict-item]
 
 
+def test_world_defaults_to_empty() -> None:
+    world = World()
+
+    assert list(world.entities()) == []
+
+
 def test_typed_component_lookup() -> None:
     world = World({"player": {HEALTH: 3}})
 
@@ -194,38 +200,40 @@ def test_unset_removes_component() -> None:
 
     world.unset("player", SOLID)
 
-    assert not world.has("player", SOLID)
+    assert not world.has_component("player", SOLID)
     assert world.get("player", HEALTH) == 3
 
 
-def test_contains_reports_entity_presence() -> None:
+def test_has_entity_reports_entity_presence() -> None:
     world = World({"player": {}})
 
-    assert "player" in world
-    assert "door" not in world
+    assert world.has_entity("player")
+    assert not world.has_entity("door")
 
 
-def test_iteration_yields_entities() -> None:
+def test_entities_yields_entity_identifiers() -> None:
     world = World({"player": {}, "door": {}})
 
-    assert list(world) == ["player", "door"]
-    assert len(world) == 2
+    assert list(world.entities()) == ["player", "door"]
 
 
-def test_has_reports_component_presence() -> None:
+def test_has_component_reports_component_presence() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    assert world.has("player", HEALTH)
-    assert not world.has("player", POSITION)
-    assert not world.has("door", HEALTH)
+    assert world.has_component("player", HEALTH)
+    assert not world.has_component("player", POSITION)
+    assert not world.has_component("door", HEALTH)
 
 
-def test_replace_replaces_world_state() -> None:
+def test_internal_replace_does_not_alias_working_world() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    world_copy = world.copy()
+    world_copy = world._copy()
     world_copy.set("player", HEALTH, 1)
     assert world.get("player", HEALTH) == 3
 
-    world.replace(world_copy)
+    world._replace(world_copy)
+    assert world.get("player", HEALTH) == 1
+
+    world_copy.set("player", HEALTH, 0)
     assert world.get("player", HEALTH) == 1

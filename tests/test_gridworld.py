@@ -51,7 +51,7 @@ def test_unlock_is_atomic_with_entering_the_door_tile() -> None:
     )
 
     assert trace.root.accepted
-    assert "door-1" not in world
+    assert not world.has_entity("door-1")
     assert world.get(gridworld.Entity.PLAYER, gridworld.KEY) == 0
     assert world.get(gridworld.Entity.PLAYER, gridworld.POSITION) == (3, 3)
 
@@ -68,5 +68,5 @@ def test_collection_runs_as_a_post_commit_reaction() -> None:
 
     assert trace.root.accepted
     assert len(trace.entries) > 1
-    assert "key-1" not in world
+    assert not world.has_entity("key-1")
     assert world.get(gridworld.Entity.PLAYER, gridworld.KEY) == 1

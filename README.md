@@ -37,6 +37,7 @@ do.
 | --- | --- | --- |
 | `require` | another event must succeed first | failure aborts and rolls back the root event |
 | `reject` | an attempted transition is invalid | rejection rolls back the root event |
+| `apply` | an event has one intrinsic state transition | the callback runs atomically after before rules |
 | `react` | something should happen after the result is final | emitted events run as new root transactions |
 
 A useful test is: **should failure of the new event undo the event that caused
@@ -57,8 +58,8 @@ from baffle import (
     Event,
     Rejection,
     Ruleset,
-    Set,
     World,
+    apply,
     format_trace,
     reject,
     require,
@@ -96,9 +97,9 @@ def reject_solids(world: World, event: EnterTile) -> Rejection | None:
     return None
 
 
-@require(after=("reject_solids",))
-def update_position(world: World, event: EnterTile) -> Iterable[Event]:
-    yield Set(event.entity, POSITION, event.destination)
+@apply
+def update_position(world: World, event: EnterTile) -> None:
+    world.set(event.entity, POSITION, event.destination)
 
 
 ruleset = Ruleset([enter_tile, reject_solids, update_position])
@@ -130,10 +131,8 @@ The failed submission produces this causal trace:
 `REJECTED`, its parent is `ABORTED`, and the player's earlier position remains
 unchanged.
 
-The explicit `after=("reject_solids",)` makes the important dependency local:
-position may only be updated after collision permits entry. Registration order
-would produce the same result here, but the constraint protects that meaning if
-the ruleset is reorganized.
+The apply rule runs only after every before rule permits the event, so position
+cannot change until collision permits the tile entry.
 
 ## World state
 
@@ -170,14 +169,15 @@ consistent annotation for each name. Raw strings are not component keys.
 
 `World` provides a deliberately small interface:
 
+- `has_entity(entity)` and `entities()`
 - `get(entity, component, default=...)`
-- `has(entity, component)`
+- `has_component(entity, component)`
 - `query(*components)`
 - `create`, `delete`, `set`, and `unset`
-- `copy`, `replace`, and `snapshot`
+- `snapshot()`
 
-Missing data fails immediately unless a default is supplied. Iterating a world
-yields entity identifiers, and `entity in world` tests entity existence.
+Missing data fails immediately unless a default is supplied. `World` exposes
+domain methods rather than emulating a built-in container.
 
 ### Values should be immutable
 
@@ -205,18 +205,18 @@ class Damage(Event):
     amount: int
 ```
 
-Most domain events are signals whose behavior is supplied by rules. The base
-`Event.apply` therefore does nothing. Baffle includes four state-changing
-events:
+Events contain data but no behavior. Most domain events are signals whose
+meaning is supplied by rules. Baffle includes four state-changing events:
 
 - `Create(entity, components)`
 - `Delete(entity)`
 - `Set(entity, component, value)`
 - `Unset(entity, component)`
 
-A custom event may override `apply` when it has one intrinsic state
-transformation. Treat `apply` as the mutation boundary: rules should normally
-inspect the world and emit events rather than mutate the world directly.
+The state-changing events are implemented by built-in apply rules automatically
+included in every `Ruleset`. Application code can define the terminal state
+transition for a custom event with `@apply`. A supplied apply rule for one of
+the built-in event types replaces that event's default apply rule.
 
 ## Rules and execution order
 
@@ -237,20 +237,51 @@ def reject_exhausted(world: World, event: Move) -> Rejection | None:
     return None
 
 
+@apply
+def move(world: World, event: Move) -> None:
+    world.set(event.entity, POSITION, event.destination)
+
+
 @react
 def record_movement(world: World, event: Move) -> Iterable[Event]:
     yield RecordMovement(event.entity)
 ```
 
-`require` and `reject` rules share one ordered **before sequence**. For a given
-event, matching rules execute in that compiled order:
+`require` and `reject` rules share one ordered **before sequence**. Apply rules
+form the terminal application phase, and react rules run after resolution. For
+a given event:
 
 1. A `require` callback is fully evaluated against one stable world state.
 2. Its emitted events resolve sequentially and immediately.
 3. Later rules observe changes made by accepted required events.
 4. A failed required event aborts the parent and stops further processing.
 5. A `reject` result stops processing and rejects the event.
-6. Once every before rule succeeds, the event's `apply` method runs.
+6. Once every before rule succeeds, the most specific matching apply rule runs.
+7. If no apply rule matches, the event is accepted as a signal with no direct
+   state transition.
+
+An apply callback may mutate the transactional world and return a `Rejection`
+when its atomic transition cannot be performed. No other rule or event can
+interleave between its state checks and writes. An apply rejection rolls back
+the root transaction just like a reject-rule rejection.
+
+```python
+@apply
+def spend(world: World, event: Spend) -> Rejection | None:
+    balance = world.get(event.entity, COINS)
+    remaining = balance - event.amount
+
+    if remaining < 0:
+        return Rejection("insufficient coins")
+
+    world.set(event.entity, COINS, remaining)
+    return None
+```
+
+Here the read, constraint, and write are one uninterrupted application step.
+Direct world changes inside an apply callback do not create additional events
+or trace entries. Use required events instead when other mechanics should
+observe the constituent transitions.
 
 The whole root event is resolved against a working copy of the world. That copy
 replaces the real world only if the root is accepted.
@@ -273,10 +304,12 @@ def update_position(world: World, event: EnterTile) -> Iterable[Event]:
 
 Rule names default to callback names and must be unique. Constraints are
 validated when the `Ruleset` is constructed: unknown names, cycles, and
-dependencies between before rules and react rules fail immediately.
+dependencies between different execution sequences fail immediately.
 
 Require and reject rules are sorted together. React rules form a separate
-ordered sequence because they run after transaction resolution.
+ordered sequence because they run after transaction resolution. Apply rules do
+not accept ordering constraints: only one applies to an event, selected by the
+most specific event type.
 
 ## Reactions and transaction boundaries
 
@@ -305,7 +338,7 @@ def record_failed_move(
 
 - `root`: the root event whose transaction failed;
 - `event`: the descendant event directly rejected by a rule;
-- `rejection`: the reason returned by that rule.
+- `rejection`: the reason returned by its reject or apply rule.
 
 Reaction roots are independent transactions. Their failure does not undo the
 transaction they reacted to, and roots already committed earlier in the same
@@ -319,7 +352,7 @@ and every root created by reactions. Each resolution has one of three statuses:
 | Status | Meaning |
 | --- | --- |
 | `ACCEPTED` | all requirements succeeded and the event was applied |
-| `REJECTED` | a reject rule directly rejected this event |
+| `REJECTED` | a reject or apply rule directly rejected this event |
 | `ABORTED` | a required descendant failed |
 
 The most common inspection points are:
@@ -336,6 +369,10 @@ else:
 
 print(format_trace(trace))
 ```
+
+`Resolution.applied_by` identifies the selected apply rule, or is `None` for
+an accepted signal with no direct state transition. Apply-time rejection also
+records that rule in `rejected_by`.
 
 `format_trace` renders requirement and reaction causality. `walk_trace` exposes
 the same causal traversal as structured `TraceVisit` objects. Each visit has a
@@ -396,8 +433,9 @@ the failing root. The event budget spans the complete submission, including
 reaction roots.
 
 Most applications should use `submit`. The lower-level
-`resolve(world, event, rules)` function executes one atomic root with require
-and reject rules only; it neither runs reactions nor builds a submission trace.
+`resolve(world, event, rules)` function executes one atomic root with require,
+reject, and apply rules; it neither runs reactions nor builds a submission
+trace. Built-in apply rules are present even when `rules` is empty.
 
 ## Scope
 
@@ -405,7 +443,7 @@ Baffle currently provides:
 
 - immutable event values;
 - typed, name-based component keys and entity-component world state;
-- ordered require, reject, and react rules;
+- ordered require and reject rules, terminal apply rules, and react rules;
 - atomic root resolution and post-resolution reactions;
 - rejection provenance and causal traces;
 - execution limits for runaway event graphs.
