@@ -106,17 +106,38 @@ KEY = Component[int]("key")
 LOCK = Component[Component[int]]("lock")
 
 SWITCH_STATUS = Component[bool]("switch_status")
-ON_PRESS_SWITCH = Component[str]("on_press_switch")
+ON_PRESS_SWITCH = Component[tuple[Event, ...]]("on_press_switch")
 
 
-# ------ #
-# Events #
-# ------ #
+# -------------- #
+# Events & Rules #
+# -------------- #
+
+# Status
 
 @dataclass(frozen=True)
 class Intent(Event):
     """An event that may be submitted by an external actor."""
 
+
+@reject
+def game_over(world: World, event: Intent):
+    if (status := world.get(Entity.GAME, STATUS)) != Status.RUNNING:
+        return Rejection(f"GAME OVER (status: {status})")
+
+# Generic
+
+@dataclass(frozen=True)
+class DeleteIfExists(Event):
+    entity: str
+
+
+@require
+def execute_delete_if_exists(world: World, event: DeleteIfExists):
+    if event.entity in world:
+        yield Delete(event.entity)
+
+# Physics
 
 @dataclass(frozen=True)
 class Move(Intent):
@@ -136,28 +157,6 @@ class EnterTile(Event):
     direction: tuple[int, int] | None = None
 
 
-@dataclass(frozen=True)
-class Collect(Event):
-    collector: str
-    collectable: str
-
-
-@dataclass(frozen=True)
-class PressSwitch(Event):
-    presser: str
-    switch: str
-    
-
-# ----- #
-# Rules #
-# ----- #
-
-@reject
-def game_over(world: World, event: Intent):
-    if (status := world.get(Entity.GAME, STATUS)) != Status.RUNNING:
-        return Rejection(f"GAME OVER (status: {status})")
-
-
 @require
 def enter_tile(world: World, event: Move):
     position = world.get(event.entity, POSITION)
@@ -166,6 +165,15 @@ def enter_tile(world: World, event: Move):
         entity=event.entity,
         position=destination,
         direction=event.direction,
+    )
+
+
+@require
+def set_position(world: World, event: EnterTile):
+    yield Set(
+        entity=event.entity,
+        component=POSITION,
+        value=event.position,
     )
 
 
@@ -220,13 +228,12 @@ def grid_geometry(world: World, event: EnterTile):
         return Rejection(f"static solid at position {event.position}")
 
 
-@require
-def set_position(world: World, event: EnterTile):
-    yield Set(
-        entity=event.entity,
-        component=POSITION,
-        value=event.position,
-    )
+# Collect
+
+@dataclass(frozen=True)
+class Collect(Event):
+    collector: str
+    collectable: str
 
 
 @react
@@ -239,23 +246,39 @@ def trigger_collect(world: World, event: EnterTile):
             yield Collect(collector=event.entity, collectable=entity)
 
 
+@reject
+def validate_collect(world: World, event: Collect):
+    if event.collector not in world:
+        return Rejection(f"collector entity missing: {event.collector!r}")
+
+    if event.collectable not in world:
+        return Rejection(f"collectable entity missing: {event.collectable!r}")
+
+    if not world.has(event.collectable, COLLECTABLE):
+        return Rejection(f"COLLECTABLE missing from entity: {event.collectable!r}")
+
+
 @require
 def execute_collect(world: World, event: Collect):
-    if (
-        event.collector in world
-        and (collectable := world.get(event.collectable, COLLECTABLE, default=None))
-    ):
-        component, amount = collectable
-        current = world.get(event.collector, component, default=0)
-        yield Set(entity=event.collector, component=component, value=current + amount)
-        yield Delete(entity=event.collectable)
+    component, amount = world.get(event.collectable, COLLECTABLE)
+    current = world.get(event.collector, component, default=0)
+    yield Set(entity=event.collector, component=component, value=current + amount)
+    yield Delete(entity=event.collectable)
+
+
+# Switch
+
+@dataclass(frozen=True)
+class PressSwitch(Event):
+    presser: str
+    switch: str
 
 
 @react
 def trigger_press_switch(world: World, event: EnterTile):
     if not world.has(event.entity, SOLID):
         return
-    
+
     for entity in world.query(POSITION, SWITCH_STATUS):
         if world.get(entity, POSITION) == event.position:
             yield PressSwitch(presser=event.entity, switch=entity)
@@ -263,32 +286,27 @@ def trigger_press_switch(world: World, event: EnterTile):
 
 @reject
 def validate_press_switch(world: World, event: PressSwitch):
+    if event.switch not in world:
+        return Rejection(f"switch entity missing: {event.switch!r}")
+
     if world.get(event.switch, SWITCH_STATUS, default=False):
         return Rejection(f"switch {event.switch!r} is already pressed")
 
 
 @require
 def execute_press_switch(world: World, event: PressSwitch):
-    command = world.get(event.switch, ON_PRESS_SWITCH)
-    match command:
-        case ("delete", str(entity)):
-            if entity in world:
-                yield Delete(entity)
-
-        case _:
-            raise ValueError(f"Unknown switch command: {command!r}")
-
-    if event.switch in world:
-        yield Set(
-            entity=event.switch,
-            component=SWITCH_STATUS,
-            value=True,
-        )
-        yield Set(
-            entity=event.switch,
-            component=TAG,
-            value=EntityTag.SWITCH_PRESSED,
-        )
+    events = world.get(event.switch, ON_PRESS_SWITCH)
+    yield from events
+    yield Set(
+        entity=event.switch,
+        component=SWITCH_STATUS,
+        value=True,
+    )
+    yield Set(
+        entity=event.switch,
+        component=TAG,
+        value=EntityTag.SWITCH_PRESSED,
+    )
 
 
 # --------- #
@@ -375,10 +393,18 @@ def read_input():
 def create_ruleset() -> Ruleset:
     return Ruleset(
         [
+            # Status
             game_over,
+
             # Reaction Execution
+            validate_collect,
             execute_collect,
+
+            validate_press_switch,
             execute_press_switch,
+
+            execute_delete_if_exists,
+
             # Physics
             enter_tile,
             push,
@@ -386,6 +412,7 @@ def create_ruleset() -> Ruleset:
             solid_collision,
             grid_geometry,
             set_position,
+
             # Reaction Trigger
             trigger_collect,
             trigger_press_switch,
@@ -402,6 +429,9 @@ def create_world() -> World:
         ".........",
     )
 
+    width = len(static_solid_matrix[0])
+    height = len(static_solid_matrix)
+
     # .........
     # .@BB.#...
     # ......#..
@@ -412,7 +442,7 @@ def create_world() -> World:
         {
             Entity.GAME: {
                 STATUS: Status.RUNNING,
-                BOUNDS: (len(static_solid_matrix[0]), len(static_solid_matrix)),
+                BOUNDS: (width, height),
                 STATIC_SOLID_MATRIX: static_solid_matrix,
             },
             Entity.PLAYER: {
@@ -462,7 +492,7 @@ def create_world() -> World:
                 TAG: EntityTag.SWITCH_UNPRESSED,
                 POSITION: (5, 3),
                 SWITCH_STATUS: False,
-                ON_PRESS_SWITCH: ("delete", "wall-1"),
+                ON_PRESS_SWITCH: (DeleteIfExists("wall-1"),),
             },
         },
     )
