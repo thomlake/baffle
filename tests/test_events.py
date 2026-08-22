@@ -118,4 +118,4 @@ def test_unset_applies_to_world() -> None:
 
     Unset("player", SOLID).apply(world)
 
-    assert not world.has("player", SOLID)
+    assert not world.has_component("player", SOLID)

@@ -16,13 +16,6 @@ class Component[T]:
         if not self.name:
             raise ValueError("Component names must not be empty")
 
-    def __str__(self) -> str:
-        return self.name
-
-    def __repr__(self) -> str:
-        return self.name
-
-
 # A component's type parameter guides static analysis; its name is its runtime
 # identity, just as a typed dictionary key's annotation is not part of the key.
 type ComponentDict = Mapping[Component[Any], object]

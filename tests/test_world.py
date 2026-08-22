@@ -11,9 +11,23 @@ POSITION = Component[tuple[int, int]]("position")
 SOLID = Component[bool]("solid")
 
 
+def test_world_defaults_to_empty() -> None:
+    world = World()
+
+    assert list(world.entities()) == []
+
+
 def test_component_requires_a_name() -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         Component[int]("")
+
+
+def test_component_name_is_explicit() -> None:
+    component = Component[int]("health")
+
+    assert component.name == "health"
+    assert repr(component) == "Component(name='health')"
+    assert str(component) == "Component(name='health')"
 
 
 def test_components_are_name_based_keys() -> None:
@@ -43,7 +57,7 @@ def test_typed_component_lookup() -> None:
     assert assert_type(world.get("player", HEALTH), int) == 3
 
 
-def test_query_returns_entities_with_every_component() -> None:
+def test_entities_returns_entities_with_every_component() -> None:
     world = World(
         {
             "player": {POSITION: (1, 2), SOLID: True},
@@ -52,7 +66,7 @@ def test_query_returns_entities_with_every_component() -> None:
         }
     )
 
-    assert list(world.query(POSITION, SOLID)) == ["player"]
+    assert list(world.entities(POSITION, SOLID)) == ["player"]
 
 
 def test_world_copies_input_state() -> None:
@@ -150,6 +164,13 @@ def test_create_rejects_existing_entity() -> None:
         world.create("player", {HEALTH: 3})
 
 
+def test_create_rejects_string_component_keys() -> None:
+    world = World()
+
+    with pytest.raises(TypeError, match="must be Component objects"):
+        world.create("player", {"health": 3})  # type: ignore[dict-item]
+
+
 def test_delete_removes_entity() -> None:
     world = World({"player": {HEALTH: 3}})
 
@@ -189,35 +210,41 @@ def test_set_rejects_missing_entity() -> None:
         world.set("player", HEALTH, 3)
 
 
+def test_set_rejects_string_component_keys() -> None:
+    world = World({"player": {}})
+
+    with pytest.raises(TypeError, match="must be Component objects"):
+        world.set("player", "health", 3)  # type: ignore[arg-type]
+
+
 def test_unset_removes_component() -> None:
     world = World({"player": {HEALTH: 3, SOLID: True}})
 
     world.unset("player", SOLID)
 
-    assert not world.has("player", SOLID)
+    assert not world.has_component("player", SOLID)
     assert world.get("player", HEALTH) == 3
 
 
-def test_contains_reports_entity_presence() -> None:
+def test_has_entity_reports_entity_presence() -> None:
     world = World({"player": {}})
 
-    assert "player" in world
-    assert "door" not in world
+    assert world.has_entity("player")
+    assert not world.has_entity("door")
 
 
-def test_iteration_yields_entities() -> None:
+def test_entities_without_components_yields_every_entity() -> None:
     world = World({"player": {}, "door": {}})
 
-    assert list(world) == ["player", "door"]
-    assert len(world) == 2
+    assert list(world.entities()) == ["player", "door"]
 
 
-def test_has_reports_component_presence() -> None:
+def test_has_component_reports_component_presence() -> None:
     world = World({"player": {HEALTH: 3}})
 
-    assert world.has("player", HEALTH)
-    assert not world.has("player", POSITION)
-    assert not world.has("door", HEALTH)
+    assert world.has_component("player", HEALTH)
+    assert not world.has_component("player", POSITION)
+    assert not world.has_component("door", HEALTH)
 
 
 def test_replace_replaces_world_state() -> None:

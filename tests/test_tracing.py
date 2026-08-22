@@ -144,7 +144,7 @@ def test_format_trace_formats_comprehensive_causal_tree() -> None:
             "[0] ACCEPTED Step(entity='player')",
             "  require require_move -> [0:0] ACCEPTED Move(entity='player')",
             "    require require_position -> [0:0.0] ACCEPTED "
-            "Set(entity='player', component=position, value=1)",
+            "Set(entity='player', component=Component(name='position'), value=1)",
             "    react mark_move on Move(entity='player') -> [1] ACCEPTED "
             "Marker(name='move')",
             "  react mark_step on Step(entity='player') -> [2] ACCEPTED "

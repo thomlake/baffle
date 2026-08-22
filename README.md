@@ -89,7 +89,7 @@ def enter_tile(world: World, event: Move) -> Iterable[Event]:
 
 @reject
 def reject_solids(world: World, event: EnterTile) -> Rejection | None:
-    for entity in world.query(POSITION, SOLID):
+    for entity in world.entities(POSITION, SOLID):
         if world.get(entity, POSITION) == event.destination:
             return Rejection("solid")
 
@@ -158,7 +158,7 @@ world = World(
 health: int = world.get("player", HEALTH)
 position: tuple[int, int] = world.get("player", POSITION)
 
-for entity in world.query(HEALTH, POSITION):
+for entity in world.entities(HEALTH, POSITION):
     print(entity)
 ```
 
@@ -171,13 +171,13 @@ consistent annotation for each name. Raw strings are not component keys.
 `World` provides a deliberately small interface:
 
 - `get(entity, component, default=...)`
-- `has(entity, component)`
-- `query(*components)`
+- `has_entity(entity)` and `has_component(entity, component)`
+- `entities(*components)`
 - `create`, `delete`, `set`, and `unset`
 - `copy`, `replace`, and `snapshot`
 
-Missing data fails immediately unless a default is supplied. Iterating a world
-yields entity identifiers, and `entity in world` tests entity existence.
+Missing data fails immediately unless a default is supplied. Calling
+`entities()` without components yields every entity.
 
 ### Values should be immutable
 

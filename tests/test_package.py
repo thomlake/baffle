@@ -49,7 +49,7 @@ def test_readme_example_runs() -> None:
 
     @reject
     def reject_solids(world: World, event: EnterTile) -> Rejection | None:
-        for entity in world.query(position, solid):
+        for entity in world.entities(position, solid):
             if world.get(entity, position) == event.destination:
                 return Rejection("solid")
 

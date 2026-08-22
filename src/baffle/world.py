@@ -36,20 +36,37 @@ class World:
     dictionaries, not arbitrary values stored inside them.
     """
 
-    def __init__(self, state: StateDict) -> None:
+    def __init__(self, state: StateDict | None = None) -> None:
+        if state is None:
+            state = {}
+
         self._state = {
             entity: _copy_components(components)
             for entity, components in state.items()
         }
 
-    def __contains__(self, entity: str) -> bool:
+    def has_entity(self, entity: str) -> bool:
+        """Report whether an entity exists."""
+
         return entity in self._state
 
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._state)
+    def has_component(
+        self,
+        entity: str,
+        component: Component[Any],
+    ) -> bool:
+        """Report whether an entity has a component."""
 
-    def __len__(self) -> int:
-        return len(self._state)
+        components = self._state.get(entity)
+
+        return components is not None and component in components
+
+    def entities(self, *components: Component[Any]) -> Iterator[str]:
+        """Yield entities containing every requested component."""
+
+        for entity, values in self._state.items():
+            if all(component in values for component in components):
+                yield entity
 
     def get[T](
         self,
@@ -58,8 +75,6 @@ class World:
         *,
         default: T | _Missing = _MISSING,
     ) -> T:
-        _validate_component(component)
-
         try:
             return cast(T, self._state[entity][component])
         except KeyError:
@@ -67,24 +82,6 @@ class World:
                 raise
 
             return cast(T, default)
-
-    def has(self, entity: str, component: Component[Any]) -> bool:
-        """Report whether an entity has a component."""
-
-        _validate_component(component)
-        components = self._state.get(entity)
-
-        return components is not None and component in components
-
-    def query(self, *components: Component[Any]) -> Iterator[str]:
-        """Yield entity identifiers containing every requested component."""
-
-        for component in components:
-            _validate_component(component)
-
-        for entity, values in self._state.items():
-            if all(component in values for component in components):
-                yield entity
 
     def create(self, entity: str, components: ComponentDict) -> None:
         if entity in self._state:
@@ -107,7 +104,6 @@ class World:
     def unset(self, entity: str, component: Component[Any]) -> None:
         """Remove a component from an existing entity."""
 
-        _validate_component(component)
         del self._state[entity][component]
 
     def copy(self) -> "World":

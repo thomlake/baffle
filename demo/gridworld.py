@@ -134,7 +134,7 @@ class DeleteIfExists(Event):
 
 @require
 def execute_delete_if_exists(world: World, event: DeleteIfExists):
-    if event.entity in world:
+    if world.has_entity(event.entity):
         yield Delete(event.entity)
 
 # Physics
@@ -186,7 +186,7 @@ def push(world: World, event: EnterTile):
     ):
         return
 
-    for entity in world.query(POSITION, SOLID, PUSHABLE):
+    for entity in world.entities(POSITION, SOLID, PUSHABLE):
         if (
             world.get(entity, POSITION) == event.position
             and world.get(entity, SOLID)
@@ -197,7 +197,7 @@ def push(world: World, event: EnterTile):
 
 @require
 def unlock(world: World, event: EnterTile):
-    for entity in world.query(POSITION, LOCK):
+    for entity in world.entities(POSITION, LOCK):
         lock = world.get(entity, LOCK)
         position = world.get(entity, POSITION)
         count = world.get(event.entity, lock, default=0)
@@ -208,7 +208,7 @@ def unlock(world: World, event: EnterTile):
 
 @reject
 def solid_collision(world: World, event: EnterTile):
-    for entity in world.query(POSITION, SOLID):
+    for entity in world.entities(POSITION, SOLID):
         position = world.get(entity, POSITION)
         if world.get(entity, SOLID) and position == event.position:
             return Rejection(
@@ -238,23 +238,23 @@ class Collect(Event):
 
 @react
 def trigger_collect(world: World, event: EnterTile):
-    if not world.has(event.entity, COLLECTOR):
+    if not world.has_component(event.entity, COLLECTOR):
         return
 
-    for entity in world.query(POSITION, COLLECTABLE):
+    for entity in world.entities(POSITION, COLLECTABLE):
         if world.get(entity, POSITION) == event.position:
             yield Collect(collector=event.entity, collectable=entity)
 
 
 @reject
 def validate_collect(world: World, event: Collect):
-    if event.collector not in world:
+    if not world.has_entity(event.collector):
         return Rejection(f"collector entity missing: {event.collector!r}")
 
-    if event.collectable not in world:
+    if not world.has_entity(event.collectable):
         return Rejection(f"collectable entity missing: {event.collectable!r}")
 
-    if not world.has(event.collectable, COLLECTABLE):
+    if not world.has_component(event.collectable, COLLECTABLE):
         return Rejection(f"COLLECTABLE missing from entity: {event.collectable!r}")
 
 
@@ -276,17 +276,17 @@ class PressSwitch(Event):
 
 @react
 def trigger_press_switch(world: World, event: EnterTile):
-    if not world.has(event.entity, SOLID):
+    if not world.has_component(event.entity, SOLID):
         return
 
-    for entity in world.query(POSITION, SWITCH_STATUS):
+    for entity in world.entities(POSITION, SWITCH_STATUS):
         if world.get(entity, POSITION) == event.position:
             yield PressSwitch(presser=event.entity, switch=entity)
 
 
 @reject
 def validate_press_switch(world: World, event: PressSwitch):
-    if event.switch not in world:
+    if not world.has_entity(event.switch):
         return Rejection(f"switch entity missing: {event.switch!r}")
 
     if world.get(event.switch, SWITCH_STATUS, default=False):
@@ -358,7 +358,7 @@ def format_world(world: World):
     if matrix := world.get(Entity.GAME, STATIC_SOLID_MATRIX):
         grid = [list(row) for row in matrix]
 
-    for entity in reversed(list(world.query(POSITION, TAG))):
+    for entity in reversed(list(world.entities(POSITION, TAG))):
         if symbol := ENTITY_SYMBOLS.get(world.get(entity, TAG)):
             x, y = world.get(entity, POSITION)
             grid[y][x] = symbol
